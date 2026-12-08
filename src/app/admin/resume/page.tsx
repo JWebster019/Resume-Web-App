@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RichTextEditor } from "@/components/RichTextEditor";
-import { MEDIA_BUCKET } from "@/lib/posts-shared";
+import { MEDIA_BUCKET, slugify } from "@/lib/posts-shared";
 import {
   SECTION_LABELS,
   SKILL_LEVELS,
   formatRange,
   type ResumeEntry,
   type ResumeProfile,
+  type ResumeProject,
   type ResumeSection,
   type ResumeSkill,
   type SkillLevel,
@@ -17,10 +18,13 @@ import {
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { AdminGate } from "../AdminGate";
 
-type Tab = "profile" | "experience" | "education" | "more" | "skills";
+type Tab = "profile" | "about" | "experience" | "leadership" | "projects" | "education" | "more" | "skills";
 const TABS: { id: Tab; label: string; sections?: ResumeSection[] }[] = [
   { id: "profile", label: "Profile & PDF" },
+  { id: "about", label: "About & direction" },
   { id: "experience", label: "Experience", sections: ["experience"] },
+  { id: "leadership", label: "Leadership & impact", sections: ["leadership"] },
+  { id: "projects", label: "Featured projects" },
   { id: "education", label: "Education", sections: ["education"] },
   { id: "more", label: "Certifications & more", sections: ["certification", "award", "volunteer"] },
   { id: "skills", label: "Skills" },
@@ -191,6 +195,7 @@ function emptyDraft(section: ResumeSection): Draft {
 
 const TITLE_LABEL: Record<ResumeSection, [string, string]> = {
   experience: ["Role", "Company"],
+  leadership: ["Role or initiative", "Team or organization"],
   education: ["Degree or program", "School"],
   certification: ["Certificate", "Issued by"],
   award: ["Award", "From"],
@@ -325,7 +330,7 @@ function EntriesPanel({ sections }: { sections: ResumeSection[] }) {
     await load();
   }
 
-  const noun = sections.length > 1 ? "item" : SECTION_LABELS[sections[0]].toLowerCase() === "experience" ? "job" : "entry";
+  const noun = sections.length > 1 ? "item" : sections[0] === "experience" ? "job" : sections[0] === "leadership" ? "item" : "entry";
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
@@ -374,6 +379,276 @@ function EntriesPanel({ sections }: { sections: ResumeSection[] }) {
           ),
         )}
       </ul>
+    </div>
+  );
+}
+
+// ---------------- About & background, Professional direction ----------------
+function AboutPanel() {
+  const supabase = getBrowserSupabase();
+  const [about, setAbout] = useState<string | null>(null);
+  const [direction, setDirection] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    supabase.from("resume_profile").select("about_html, direction_html").eq("id", 1).maybeSingle().then(({ data, error }) => {
+      if (error) setError(error.message);
+      setAbout(data?.about_html ?? "");
+      setDirection(data?.direction_html ?? "");
+    });
+  }, [supabase]);
+
+  if (about === null) return <p className="muted">Loading…</p>;
+
+  async function save() {
+    setError("");
+    setNotice("");
+    setBusy(true);
+    const { data, error } = await supabase
+      .from("resume_profile")
+      .update({ about_html: about || null, direction_html: direction || null })
+      .eq("id", 1)
+      .select("id");
+    setBusy(false);
+    if (error) return setError(friendlyError(error.message));
+    if (!data?.length) return setError(friendlyError("row-level security"));
+    setNotice("Saved.");
+  }
+
+  return (
+    <section className="glass" style={{ padding: 24, display: "grid", gap: 20 }}>
+      <div className="field">
+        <span className="label">About & background</span>
+        <span className="hint">Who you are, where you come from, and what shaped how you work.</span>
+        <RichTextEditor value={about} onChange={(v) => { setAbout(v); setNotice(""); }} minHeight={220} placeholder="Your story in a few paragraphs." label="About and background" />
+      </div>
+      <div className="field">
+        <span className="label">Professional direction</span>
+        <span className="hint">Where you&apos;re heading next and the kind of work you&apos;re looking for.</span>
+        <RichTextEditor value={direction} onChange={(v) => { setDirection(v); setNotice(""); }} minHeight={180} placeholder="The roles, problems and teams you want to work on." label="Professional direction" />
+      </div>
+      <Status error={error} notice={notice} />
+      <div>
+        <button className="btn btn-primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
+      </div>
+    </section>
+  );
+}
+
+// ---------------- Featured projects ----------------
+type ProjectDraft = Omit<ResumeProject, "id" | "resume_sort" | "stack" | "year"> & { id?: string; stackText: string; yearText: string };
+
+function emptyProject(): ProjectDraft {
+  return { slug: "", title: "", kind: "project", one_liner: "", role: "", status: "", live_url: "", repo_url: "", summary_html: "", published: false, resume_featured: true, stackText: "", yearText: "" };
+}
+
+function ProjectForm({ draft, onSave, onCancel, busy }: { draft: ProjectDraft; onSave: (d: ProjectDraft) => void; onCancel: () => void; busy: boolean }) {
+  const [d, setD] = useState<ProjectDraft>(draft);
+  const [slugTouched, setSlugTouched] = useState(Boolean(draft.id));
+  const set = (k: keyof ProjectDraft) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setD({ ...d, [k]: e.target.value });
+
+  return (
+    <form className="glass brackets" style={{ padding: 22, display: "grid", gap: 16 }} onSubmit={(e) => { e.preventDefault(); onSave(d); }}>
+      <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+        <Field label="Project name">
+          <input type="text" required maxLength={200} value={d.title} onChange={(e) => setD({ ...d, title: e.target.value, slug: slugTouched ? d.slug : slugify(e.target.value) })} />
+        </Field>
+        <Field label="URL slug" hint={`/projects/${d.slug || "…"}`}>
+          <input type="text" value={d.slug} onChange={(e) => { setSlugTouched(true); setD({ ...d, slug: e.target.value.toLowerCase() }); }} style={{ fontFamily: "ui-monospace, Menlo, monospace", fontSize: 14 }} />
+        </Field>
+        <label className="field">
+          <span className="label">Type</span>
+          <select value={d.kind} onChange={set("kind")} style={selectStyle}>
+            <option value="project">Project</option>
+            <option value="ai">AI work</option>
+          </select>
+        </label>
+        <Field label="Your role"><input type="text" value={d.role ?? ""} onChange={set("role")} placeholder="Lead developer" /></Field>
+        <Field label="Year"><input type="number" min={1990} max={2100} value={d.yearText} onChange={set("yearText")} /></Field>
+        <Field label="Status"><input type="text" value={d.status ?? ""} onChange={set("status")} placeholder="Shipped, In progress…" /></Field>
+      </div>
+      <Field label="One-line summary" hint="Shown on cards. Keep it under about 90 characters.">
+        <input type="text" maxLength={200} value={d.one_liner ?? ""} onChange={set("one_liner")} />
+      </Field>
+      <Field label="Tech stack" hint="Separate with commas.">
+        <input type="text" value={d.stackText} onChange={set("stackText")} placeholder="Next.js, Supabase, Python" />
+      </Field>
+      <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+        <Field label="Live link"><input type="text" value={d.live_url ?? ""} onChange={set("live_url")} placeholder="https://" /></Field>
+        <Field label="Code link"><input type="text" value={d.repo_url ?? ""} onChange={set("repo_url")} placeholder="https://github.com/…" /></Field>
+      </div>
+      <div className="field">
+        <span className="label">Description</span>
+        <RichTextEditor value={d.summary_html ?? ""} onChange={(v) => setD((cur) => ({ ...cur, summary_html: v }))} minHeight={180} placeholder="What it is, what you did, and the result." label="Project description" />
+      </div>
+      <div style={{ display: "flex", gap: 24, flexWrap: "wrap" }}>
+        <label style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 44 }}>
+          <input type="checkbox" checked={d.resume_featured} onChange={(e) => setD({ ...d, resume_featured: e.target.checked })} style={{ width: 20, height: 20 }} />
+          Show on resume
+        </label>
+        <label style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 44 }}>
+          <input type="checkbox" checked={d.published} onChange={(e) => setD({ ...d, published: e.target.checked })} style={{ width: 20, height: 20 }} />
+          Also show on the Projects page
+        </label>
+      </div>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        <button className="btn btn-primary" disabled={busy}>{busy ? "Saving…" : "Save project"}</button>
+        <button type="button" className="btn" onClick={onCancel} disabled={busy}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function ProjectsPanel() {
+  const supabase = getBrowserSupabase();
+  const [rows, setRows] = useState<ResumeProject[] | null>(null);
+  const [editing, setEditing] = useState<ProjectDraft | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const load = useCallback(async () => {
+    const { data, error } = await supabase
+      .from("projects")
+      .select("id, slug, title, kind, one_liner, role, year, status, stack, live_url, repo_url, summary_html, published, resume_featured, resume_sort")
+      .order("resume_featured", { ascending: false })
+      .order("resume_sort")
+      .order("created_at", { ascending: false });
+    if (error) setError(error.message);
+    else setRows((data ?? []) as ResumeProject[]);
+  }, [supabase]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
+    load();
+  }, [load]);
+
+  async function save(d: ProjectDraft) {
+    setError("");
+    setNotice("");
+    const slug = d.slug.trim() || slugify(d.title);
+    if (!d.title.trim()) return setError("Add a project name.");
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return setError("The URL slug can only use lowercase letters, numbers and dashes.");
+    const year = d.yearText.trim() ? Number(d.yearText) : null;
+    if (year !== null && !Number.isInteger(year)) return setError("Year should be a number like 2025.");
+    setBusy(true);
+    const fields = {
+      title: d.title.trim(),
+      slug,
+      kind: d.kind,
+      one_liner: d.one_liner?.trim() || null,
+      role: d.role?.trim() || null,
+      year,
+      status: d.status?.trim() || null,
+      stack: d.stackText.split(",").map((t) => t.trim()).filter(Boolean),
+      live_url: cleanUrl(d.live_url ?? ""),
+      repo_url: cleanUrl(d.repo_url ?? ""),
+      summary_html: d.summary_html || null,
+      published: d.published,
+      resume_featured: d.resume_featured,
+    };
+    const featuredCount = rows?.filter((r) => r.resume_featured).length ?? 0;
+    const res = d.id
+      ? await supabase.from("projects").update(fields).eq("id", d.id).select("id")
+      : await supabase.from("projects").insert({ ...fields, resume_sort: featuredCount }).select("id");
+    setBusy(false);
+    if (res.error) return setError(/projects_slug_key|duplicate/i.test(res.error.message) ? "Another project already uses that URL slug." : friendlyError(res.error.message));
+    if (!res.data?.length) return setError(friendlyError("row-level security"));
+    setEditing(null);
+    setNotice("Saved.");
+    await load();
+  }
+
+  async function move(list: ResumeProject[], index: number, dir: -1 | 1) {
+    const next = [...list];
+    const j = index + dir;
+    if (j < 0 || j >= next.length) return;
+    [next[index], next[j]] = [next[j], next[index]];
+    await Promise.all(next.map((r, i) => (r.resume_sort === i ? null : supabase.from("projects").update({ resume_sort: i }).eq("id", r.id))));
+    await load();
+  }
+
+  async function toggle(r: ResumeProject) {
+    const { error } = await supabase.from("projects").update({ resume_featured: !r.resume_featured }).eq("id", r.id);
+    if (error) setError(friendlyError(error.message));
+    await load();
+  }
+
+  async function remove(r: ResumeProject) {
+    if (!window.confirm(`Delete the project "${r.title}" everywhere on the site? To only take it off the resume, use Hide instead.`)) return;
+    const { error } = await supabase.from("projects").delete().eq("id", r.id);
+    if (error) setError(friendlyError(error.message));
+    if (editing?.id === r.id) setEditing(null);
+    await load();
+  }
+
+  function toDraft(r: ResumeProject): ProjectDraft {
+    return { ...r, one_liner: r.one_liner ?? "", role: r.role ?? "", status: r.status ?? "", live_url: r.live_url ?? "", repo_url: r.repo_url ?? "", summary_html: r.summary_html ?? "", stackText: r.stack.join(", "), yearText: r.year?.toString() ?? "" };
+  }
+
+  const featured = rows?.filter((r) => r.resume_featured) ?? [];
+  const others = rows?.filter((r) => !r.resume_featured) ?? [];
+
+  function row(r: ResumeProject, i: number, list: ResumeProject[], canMove: boolean) {
+    if (editing?.id === r.id) {
+      return (
+        <li key={r.id}>
+          <ProjectForm draft={editing} busy={busy} onSave={save} onCancel={() => setEditing(null)} />
+        </li>
+      );
+    }
+    return (
+      <li key={r.id} className="glass" style={{ padding: "16px 18px", display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", opacity: r.resume_featured ? 1 : 0.65 }}>
+        {canMove && (
+          <div style={{ display: "grid", gap: 2 }}>
+            <button className="btn" style={{ minHeight: 30, padding: "2px 10px" }} aria-label={`Move ${r.title} up`} disabled={i === 0} onClick={() => move(list, i, -1)}>↑</button>
+            <button className="btn" style={{ minHeight: 30, padding: "2px 10px" }} aria-label={`Move ${r.title} down`} disabled={i === list.length - 1} onClick={() => move(list, i, 1)}>↓</button>
+          </div>
+        )}
+        <div style={{ flex: "1 1 260px", minWidth: 0, display: "grid", gap: 4 }}>
+          <span style={{ fontWeight: 600, color: "var(--ink)" }}>
+            {r.title}
+            {r.year ? <span className="muted" style={{ fontWeight: 400 }}> · {r.year}</span> : null}
+          </span>
+          {r.one_liner && <span className="hint">{r.one_liner}</span>}
+        </div>
+        {r.kind === "ai" && <span className="chip">AI work</span>}
+        {r.published && <span className="chip">On Projects page</span>}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button className="btn" onClick={() => { setNotice(""); setEditing(toDraft(r)); }}>Edit</button>
+          <button className="btn" onClick={() => toggle(r)}>{r.resume_featured ? "Hide" : "Show on resume"}</button>
+          <button className="btn btn-outline" onClick={() => remove(r)}>Delete</button>
+        </div>
+      </li>
+    );
+  }
+
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <p className="muted" style={{ maxWidth: 640 }}>
+          Projects are saved once and can show on the resume, the Projects page, or both. Hide takes a project off the resume without deleting it.
+        </p>
+        {!editing && <button className="btn btn-primary" onClick={() => { setNotice(""); setEditing(emptyProject()); }}>Add project</button>}
+      </div>
+      <Status error={error} notice={notice} />
+      {editing && !editing.id && <ProjectForm draft={editing} busy={busy} onSave={save} onCancel={() => setEditing(null)} />}
+      {rows === null && <p className="muted">Loading…</p>}
+      {rows?.length === 0 && !editing && <p className="muted">No projects yet.</p>}
+      {featured.length > 0 && (
+        <>
+          <h2 className="label">On the resume, in order</h2>
+          <ul style={{ listStyle: "none", display: "grid", gap: 12 }}>{featured.map((r, i) => row(r, i, featured, true))}</ul>
+        </>
+      )}
+      {others.length > 0 && (
+        <>
+          <h2 className="label" style={{ marginTop: 12 }}>Hidden from the resume</h2>
+          <ul style={{ listStyle: "none", display: "grid", gap: 12 }}>{others.map((r, i) => row(r, i, others, false))}</ul>
+        </>
+      )}
     </div>
   );
 }
@@ -532,6 +807,8 @@ function ResumeAdmin() {
       </div>
       <div role="tabpanel" aria-label={current.label}>
         {tab === "profile" && <ProfilePanel />}
+        {tab === "about" && <AboutPanel />}
+        {tab === "projects" && <ProjectsPanel />}
         {current.sections && <EntriesPanel key={tab} sections={current.sections} />}
         {tab === "skills" && <SkillsPanel />}
       </div>

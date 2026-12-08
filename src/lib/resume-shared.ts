@@ -1,9 +1,10 @@
 // Types and helpers for resume content (admin editor and, later, the /resume page).
 
-export type ResumeSection = "experience" | "education" | "certification" | "award" | "volunteer";
+export type ResumeSection = "experience" | "leadership" | "education" | "certification" | "award" | "volunteer";
 
 export const SECTION_LABELS: Record<ResumeSection, string> = {
   experience: "Experience",
+  leadership: "Leadership & impact",
   education: "Education",
   certification: "Certification",
   award: "Award",
@@ -14,6 +15,8 @@ export type ResumeProfile = {
   id: number;
   headline: string | null;
   summary_html: string | null;
+  about_html: string | null;
+  direction_html: string | null;
   location: string | null;
   email: string | null;
   phone: string | null;
@@ -65,3 +68,23 @@ export function formatRange(entry: Pick<ResumeEntry, "start_month" | "end_month"
   if (start && end) return `${start} – ${end}`;
   return start || end;
 }
+
+// A project as edited from the resume's Featured projects tab. Same row as the
+// Projects page uses; resume_featured controls the resume, published the Projects page.
+export type ResumeProject = {
+  id: string;
+  slug: string;
+  title: string;
+  kind: "project" | "ai";
+  one_liner: string | null;
+  role: string | null;
+  year: number | null;
+  status: string | null;
+  stack: string[];
+  live_url: string | null;
+  repo_url: string | null;
+  summary_html: string | null;
+  published: boolean;
+  resume_featured: boolean;
+  resume_sort: number;
+};
