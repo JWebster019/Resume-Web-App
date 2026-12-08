@@ -4,6 +4,7 @@
 export type ToolCategory = "Build" | "Media" | "Study" | "Fun";
 
 export type JournalEntry = {
+  slug: string; // matches journalDetails and public/ai-journal/<slug>/
   tool: string;
   category: ToolCategory;
   did: string;
@@ -12,20 +13,20 @@ export type JournalEntry = {
 };
 
 export const journal: JournalEntry[] = [
-  { tool: "Lovable", category: "Build", did: "Built Sounders Trade Hub, a Moneyball-style MLS roster and salary-cap tracker", verdict: "Real value came from ChatGPT writing its prompts", rating: 3 },
-  { tool: "Replit", category: "Build", did: "Migrated the Sounders project over from Lovable", verdict: "Clunky migration that burned my free credits", rating: 3 },
-  { tool: "NotebookLM", category: "Study", did: "Turned class readings into podcast Audio Overviews for my drives", verdict: "Turns reading time into listening time with one click", rating: 4 },
-  { tool: "Old Greg's Tavern", category: "Fun", did: "Played a solo D&D campaign with an AI game master", verdict: "A great supplement to real D&D, not a replacement", rating: 3.75 },
-  { tool: "Google AI Studio", category: "Build", did: "Designed and deployed my first portfolio site and a mobile contact card", verdict: "Some build issues, but it came out great", rating: 3.5 },
-  { tool: "ChatGPT vs. Claude", category: "Build", did: "Recreated The Oregon Trail as a playable game inside Minecraft", verdict: "Claude built in 1 hour what ChatGPT couldn't in 3", rating: 4.5 },
-  { tool: "Suno", category: "Media", did: "First songs, then an orchestral head-to-head against Flow Music", verdict: "My favorite tool of the semester", rating: 4.85 },
-  { tool: "Google Flow Music", category: "Media", did: "Same two prompts as Suno, compared by ear", verdict: "Generous free tier, but Suno was much better", rating: 4.4 },
-  { tool: "ChatGPT Voice", category: "Study", did: "Designed a tattoo hands-free during a 30-minute drive", verdict: "Feels like a real conversation, but it interrupts my pauses", rating: 3.5 },
-  { tool: "Ideogram", category: "Media", did: "Made “The Hog Call” launch poster for a fictional Arkansas Formula team", verdict: "Clean text in images, but the race car details were wrong", rating: 4.5 },
-  { tool: "Runway", category: "Media", did: "Turned the Ideogram poster into a 12-second living-poster ad", verdict: "Good output, but one clip used 800+ credits", rating: 3.5 },
-  { tool: "Napkin AI", category: "Study", did: "Turned a redacted IT knowledge base article into diagrams", verdict: "Works, but it's mostly prefab templates", rating: 3.8 },
-  { tool: "Qwen3 (run locally)", category: "Build", did: "Built Lumina, an AI companion mod for my Minecraft RPG server", verdict: "A free 4B model on my laptop runs a real in-game helper", rating: 4.75 },
-  { tool: "ElevenLabs", category: "Media", did: "Made Frodo and Gandalf voices and a scripted scene", verdict: "Great for normal accents, lost Max Verstappen's Dutch accent", rating: 3.5 },
+  { slug: "lovable", tool: "Lovable", category: "Build", did: "Built Sounders Trade Hub, a Moneyball-style MLS roster and salary-cap tracker", verdict: "Real value came from ChatGPT writing its prompts", rating: 3 },
+  { slug: "replit", tool: "Replit", category: "Build", did: "Migrated the Sounders project over from Lovable", verdict: "Clunky migration that burned my free credits", rating: 3 },
+  { slug: "notebooklm", tool: "NotebookLM", category: "Study", did: "Turned class readings into podcast Audio Overviews for my drives", verdict: "Turns reading time into listening time with one click", rating: 4 },
+  { slug: "ogt", tool: "Old Greg's Tavern", category: "Fun", did: "Played a solo D&D campaign with an AI game master", verdict: "A great supplement to real D&D, not a replacement", rating: 3.75 },
+  { slug: "aistudio", tool: "Google AI Studio", category: "Build", did: "Designed and deployed my first portfolio site and a mobile contact card", verdict: "Some build issues, but it came out great", rating: 3.5 },
+  { slug: "oregon", tool: "ChatGPT vs. Claude", category: "Build", did: "Recreated The Oregon Trail as a playable game inside Minecraft", verdict: "Claude built in 1 hour what ChatGPT couldn't in 3", rating: 4.5 },
+  { slug: "suno", tool: "Suno", category: "Media", did: "First songs, then an orchestral head-to-head against Flow Music", verdict: "My favorite tool of the semester", rating: 4.85 },
+  { slug: "flow", tool: "Google Flow Music", category: "Media", did: "Same two prompts as Suno, compared by ear", verdict: "Generous free tier, but Suno was much better", rating: 4.4 },
+  { slug: "voice", tool: "ChatGPT Voice", category: "Study", did: "Designed a tattoo hands-free during a 30-minute drive", verdict: "Feels like a real conversation, but it interrupts my pauses", rating: 3.5 },
+  { slug: "ideogram", tool: "Ideogram", category: "Media", did: "Made “The Hog Call” launch poster for a fictional Arkansas Formula team", verdict: "Clean text in images, but the race car details were wrong", rating: 4.5 },
+  { slug: "runway", tool: "Runway", category: "Media", did: "Turned the Ideogram poster into a 12-second living-poster ad", verdict: "Good output, but one clip used 800+ credits", rating: 3.5 },
+  { slug: "napkin", tool: "Napkin AI", category: "Study", did: "Turned a redacted IT knowledge base article into diagrams", verdict: "Works, but it's mostly prefab templates", rating: 3.8 },
+  { slug: "qwen", tool: "Qwen3 (run locally)", category: "Build", did: "Built Lumina, an AI companion mod for my Minecraft RPG server", verdict: "A free 4B model on my laptop runs a real in-game helper", rating: 4.75 },
+  { slug: "eleven", tool: "ElevenLabs", category: "Media", did: "Made Frodo and Gandalf voices and a scripted scene", verdict: "Great for normal accents, lost Max Verstappen's Dutch accent", rating: 3.5 },
 ];
 
 export type FeaturedBuild = {
