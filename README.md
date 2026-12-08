@@ -18,3 +18,12 @@ npm run dev
 SQL migrations live in `supabase/migrations/`. They are already applied to the
 Supabase project. Public visitors can read published content and send contact
 messages; only emails listed in `public.admin_users` can write (row-level security).
+
+## LinkedIn posts
+
+LinkedIn's API can't read personal posts, so they're added by hand: sign in at
+`/admin` (email link), open **LinkedIn posts**, paste the post link, an excerpt and
+an optional image. The 3 newest visible posts show on `/blog` ("From LinkedIn_"),
+and the newest shows in the home page "Latest_" row. Data: `public.linkedin_posts`.
+Signing in requires your email in `public.admin_users`, and the Supabase Auth
+URL settings must allow the site's URL as a redirect.
