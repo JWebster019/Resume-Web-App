@@ -15,6 +15,10 @@ export default function AdminHome() {
               <span className="section-heading" style={{ fontSize: 20 }}>Blog posts<span className="us">_</span></span>
               <span className="muted">Write, save drafts, add images and files, and publish posts to the blog.</span>
             </Link>
+            <Link href="/admin/resume" className="glass" style={{ padding: 22, display: "grid", gap: 8 }}>
+              <span className="section-heading" style={{ fontSize: 20 }}>Resume<span className="us">_</span></span>
+              <span className="muted">Update your experience, education, skills, summary and the resume PDF.</span>
+            </Link>
             <Link href="/admin/linkedin" className="glass" style={{ padding: 22, display: "grid", gap: 8 }}>
               <span className="section-heading" style={{ fontSize: 20 }}>LinkedIn posts<span className="us">_</span></span>
               <span className="muted">Add a LinkedIn post to show on the blog and home page.</span>

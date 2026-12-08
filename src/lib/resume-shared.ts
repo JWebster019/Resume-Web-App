@@ -1,0 +1,67 @@
+// Types and helpers for resume content (admin editor and, later, the /resume page).
+
+export type ResumeSection = "experience" | "education" | "certification" | "award" | "volunteer";
+
+export const SECTION_LABELS: Record<ResumeSection, string> = {
+  experience: "Experience",
+  education: "Education",
+  certification: "Certification",
+  award: "Award",
+  volunteer: "Volunteering",
+};
+
+export type ResumeProfile = {
+  id: number;
+  headline: string | null;
+  summary_html: string | null;
+  location: string | null;
+  email: string | null;
+  phone: string | null;
+  website_url: string | null;
+  linkedin_url: string | null;
+  github_url: string | null;
+  pdf_path: string | null;
+  pdf_name: string | null;
+  updated_at: string;
+};
+
+export type ResumeEntry = {
+  id: string;
+  section: ResumeSection;
+  title: string;
+  organization: string | null;
+  location: string | null;
+  start_month: string | null; // YYYY-MM
+  end_month: string | null;
+  is_current: boolean;
+  description_html: string | null;
+  link_url: string | null;
+  visible: boolean;
+  sort_order: number;
+};
+
+export type SkillLevel = "learning" | "working" | "strong" | "expert";
+export const SKILL_LEVELS: SkillLevel[] = ["learning", "working", "strong", "expert"];
+
+export type ResumeSkill = {
+  id: string;
+  name: string;
+  category: string | null;
+  level: SkillLevel | null;
+  years: number | null;
+  visible: boolean;
+  sort_order: number;
+};
+
+export function formatMonth(month: string | null): string {
+  if (!month) return "";
+  const [y, m] = month.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+export function formatRange(entry: Pick<ResumeEntry, "start_month" | "end_month" | "is_current">): string {
+  const start = formatMonth(entry.start_month);
+  const end = entry.is_current ? "Present" : formatMonth(entry.end_month);
+  if (start && end) return `${start} – ${end}`;
+  return start || end;
+}

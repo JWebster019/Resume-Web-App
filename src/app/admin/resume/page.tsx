@@ -1,0 +1,544 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { RichTextEditor } from "@/components/RichTextEditor";
+import { MEDIA_BUCKET } from "@/lib/posts-shared";
+import {
+  SECTION_LABELS,
+  SKILL_LEVELS,
+  formatRange,
+  type ResumeEntry,
+  type ResumeProfile,
+  type ResumeSection,
+  type ResumeSkill,
+  type SkillLevel,
+} from "@/lib/resume-shared";
+import { getBrowserSupabase } from "@/lib/supabase-browser";
+import { AdminGate } from "../AdminGate";
+
+type Tab = "profile" | "experience" | "education" | "more" | "skills";
+const TABS: { id: Tab; label: string; sections?: ResumeSection[] }[] = [
+  { id: "profile", label: "Profile & PDF" },
+  { id: "experience", label: "Experience", sections: ["experience"] },
+  { id: "education", label: "Education", sections: ["education"] },
+  { id: "more", label: "Certifications & more", sections: ["certification", "award", "volunteer"] },
+  { id: "skills", label: "Skills" },
+];
+
+const MAX_PDF_BYTES = 25 * 1024 * 1024;
+
+function friendlyError(message: string) {
+  if (/row-level security|permission denied/i.test(message)) return "Your account isn't on the admin list, so it can't save.";
+  if (/start_month|end_month/i.test(message)) return "Dates need a month and year.";
+  return message;
+}
+
+function cleanUrl(v: string): string | null {
+  const t = v.trim();
+  if (!t) return null;
+  return /^https?:\/\//i.test(t) ? t : `https://${t}`;
+}
+
+function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
+  return (
+    <label className="field">
+      <span className="label">{label}</span>
+      {children}
+      {hint && <span className="hint">{hint}</span>}
+    </label>
+  );
+}
+
+function Status({ error, notice }: { error: string; notice: string }) {
+  return (
+    <>
+      {error && <p className="error" role="alert">{error}</p>}
+      {notice && <p className="hint" role="status" style={{ color: "var(--cyT)" }}>{notice}</p>}
+    </>
+  );
+}
+
+const selectStyle: React.CSSProperties = { font: "inherit", color: "var(--ink)", background: "var(--field)", border: "1px solid var(--gline)", borderRadius: 10, padding: "12px 14px" };
+
+// ---------------- Profile & PDF ----------------
+function ProfilePanel() {
+  const supabase = getBrowserSupabase();
+  const [p, setP] = useState<ResumeProfile | null>(null);
+  const [summary, setSummary] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const pdfInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    supabase.from("resume_profile").select("*").eq("id", 1).maybeSingle().then(({ data, error }) => {
+      if (error) setError(error.message);
+      const row = (data as ResumeProfile | null) ?? ({ id: 1, updated_at: "" } as ResumeProfile);
+      setP(row);
+      setSummary(row.summary_html ?? "");
+    });
+  }, [supabase]);
+
+  if (!p) return <p className="muted">Loading…</p>;
+  const set = (k: keyof ResumeProfile) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    setP({ ...p, [k]: e.target.value });
+    setNotice("");
+  };
+  const pdfUrl = p.pdf_path ? supabase.storage.from(MEDIA_BUCKET).getPublicUrl(p.pdf_path).data.publicUrl : null;
+
+  async function save(extra: Partial<ResumeProfile> = {}, message = "Saved.") {
+    if (!p) return;
+    setError("");
+    setNotice("");
+    setBusy("Saving…");
+    const fields = {
+      headline: p.headline?.trim() || null,
+      location: p.location?.trim() || null,
+      email: p.email?.trim() || null,
+      phone: p.phone?.trim() || null,
+      website_url: cleanUrl(p.website_url ?? ""),
+      linkedin_url: cleanUrl(p.linkedin_url ?? ""),
+      github_url: cleanUrl(p.github_url ?? ""),
+      summary_html: summary || null,
+      pdf_path: p.pdf_path,
+      pdf_name: p.pdf_name,
+      ...extra,
+    };
+    const { data, error } = await supabase.from("resume_profile").update(fields).eq("id", 1).select("*").single();
+    setBusy("");
+    if (error) return setError(friendlyError(error.message));
+    setP(data as ResumeProfile);
+    setNotice(message);
+  }
+
+  async function uploadPdf(file: File | undefined) {
+    if (!file || !p) return;
+    if (file.type !== "application/pdf") return setError("Upload your resume as a PDF.");
+    if (file.size > MAX_PDF_BYTES) return setError("The PDF must be under 25 MB.");
+    setError("");
+    setBusy("Uploading PDF…");
+    const path = `resume/${crypto.randomUUID()}.pdf`;
+    const up = await supabase.storage.from(MEDIA_BUCKET).upload(path, file, { contentType: "application/pdf" });
+    if (up.error) {
+      setBusy("");
+      return setError(friendlyError(up.error.message));
+    }
+    const old = p.pdf_path;
+    await save({ pdf_path: path, pdf_name: file.name }, "New resume PDF saved.");
+    if (old) await supabase.storage.from(MEDIA_BUCKET).remove([old]);
+  }
+
+  async function removePdf() {
+    if (!p?.pdf_path || !window.confirm("Remove the resume PDF from the site?")) return;
+    const old = p.pdf_path;
+    await save({ pdf_path: null, pdf_name: null }, "PDF removed.");
+    await supabase.storage.from(MEDIA_BUCKET).remove([old]);
+  }
+
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 24, alignItems: "flex-start" }}>
+      <section className="glass" style={{ flex: "2 1 520px", minWidth: 0, padding: 24, display: "grid", gap: 16 }}>
+        <h2 className="section-heading" style={{ fontSize: 18 }}>Header<span className="us">_</span></h2>
+        <Field label="Headline" hint="The line under your name, e.g. your role and focus.">
+          <input type="text" maxLength={200} value={p.headline ?? ""} onChange={set("headline")} />
+        </Field>
+        <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+          <Field label="Location"><input type="text" value={p.location ?? ""} onChange={set("location")} placeholder="City, State or Remote" /></Field>
+          <Field label="Email"><input type="email" value={p.email ?? ""} onChange={set("email")} /></Field>
+          <Field label="Phone (optional)"><input type="tel" value={p.phone ?? ""} onChange={set("phone")} /></Field>
+          <Field label="Website"><input type="text" value={p.website_url ?? ""} onChange={set("website_url")} placeholder="https://" /></Field>
+          <Field label="LinkedIn"><input type="text" value={p.linkedin_url ?? ""} onChange={set("linkedin_url")} placeholder="https://www.linkedin.com/in/…" /></Field>
+          <Field label="GitHub"><input type="text" value={p.github_url ?? ""} onChange={set("github_url")} placeholder="https://github.com/…" /></Field>
+        </div>
+        <div className="field">
+          <span className="label">Summary</span>
+          <RichTextEditor value={summary} onChange={(v) => { setSummary(v); setNotice(""); }} minHeight={180} placeholder="A short professional summary." label="Resume summary" />
+        </div>
+        <Status error={error} notice={notice} />
+        <div>
+          <button className="btn btn-primary" disabled={!!busy} onClick={() => save()}>{busy || "Save profile"}</button>
+        </div>
+      </section>
+
+      <section className="glass" style={{ flex: "1 1 280px", minWidth: 0, padding: 24, display: "grid", gap: 14 }}>
+        <h2 className="section-heading" style={{ fontSize: 18 }}>Resume PDF<span className="us">_</span></h2>
+        <p className="hint">The file visitors download from the site. Uploading a new one replaces the old one.</p>
+        {pdfUrl ? (
+          <a href={pdfUrl} target="_blank" rel="noopener noreferrer" className="glass" style={{ display: "flex", gap: 12, alignItems: "center", padding: "12px 14px", color: "var(--ink)" }}>
+            <span className="chip">PDF</span>
+            <span style={{ overflowWrap: "anywhere" }}>{p.pdf_name ?? "resume.pdf"}</span>
+          </a>
+        ) : (
+          <p className="muted">No PDF uploaded yet.</p>
+        )}
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <button type="button" className="btn" disabled={!!busy} onClick={() => pdfInput.current?.click()}>{pdfUrl ? "Replace PDF" : "Upload PDF"}</button>
+          {pdfUrl && <button type="button" className="btn btn-outline" disabled={!!busy} onClick={removePdf}>Remove</button>}
+        </div>
+        <input ref={pdfInput} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { void uploadPdf(e.target.files?.[0]); e.target.value = ""; }} />
+      </section>
+    </div>
+  );
+}
+
+// ---------------- Experience / education / more ----------------
+type Draft = Omit<ResumeEntry, "id" | "sort_order" | "visible"> & { id?: string };
+
+function emptyDraft(section: ResumeSection): Draft {
+  return { section, title: "", organization: "", location: "", start_month: "", end_month: "", is_current: false, description_html: "", link_url: "" };
+}
+
+const TITLE_LABEL: Record<ResumeSection, [string, string]> = {
+  experience: ["Role", "Company"],
+  education: ["Degree or program", "School"],
+  certification: ["Certificate", "Issued by"],
+  award: ["Award", "From"],
+  volunteer: ["Role", "Organization"],
+};
+
+function EntryForm({ draft, sections, onSave, onCancel, busy }: { draft: Draft; sections: ResumeSection[]; onSave: (d: Draft) => void; onCancel: () => void; busy: boolean }) {
+  const [d, setD] = useState<Draft>(draft);
+  const [titleLabel, orgLabel] = TITLE_LABEL[d.section];
+  const set = (k: keyof Draft) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setD({ ...d, [k]: e.target.value });
+
+  return (
+    <form
+      className="glass brackets"
+      style={{ padding: 22, display: "grid", gap: 16 }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(d);
+      }}
+    >
+      {sections.length > 1 && (
+        <label className="field">
+          <span className="label">Type</span>
+          <select value={d.section} onChange={set("section")} style={selectStyle}>
+            {sections.map((s) => <option key={s} value={s}>{SECTION_LABELS[s]}</option>)}
+          </select>
+        </label>
+      )}
+      <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+        <Field label={titleLabel}><input type="text" required maxLength={200} value={d.title} onChange={set("title")} /></Field>
+        <Field label={orgLabel}><input type="text" maxLength={200} value={d.organization ?? ""} onChange={set("organization")} /></Field>
+        <Field label="Location"><input type="text" maxLength={200} value={d.location ?? ""} onChange={set("location")} placeholder="City or Remote" /></Field>
+        <Field label="Start"><input type="month" value={d.start_month ?? ""} onChange={set("start_month")} /></Field>
+        <Field label={d.section === "certification" || d.section === "award" ? "Date / expires" : "End"}>
+          <input type="month" value={d.end_month ?? ""} onChange={set("end_month")} disabled={d.is_current} />
+        </Field>
+        <label style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 44, alignSelf: "end" }}>
+          <input type="checkbox" checked={d.is_current} onChange={(e) => setD({ ...d, is_current: e.target.checked, end_month: e.target.checked ? "" : d.end_month })} style={{ width: 20, height: 20 }} />
+          {d.section === "education" ? "Still studying here" : "I'm still here / ongoing"}
+        </label>
+      </div>
+      <Field label="Link (optional)" hint="A company site, credential URL or project page.">
+        <input type="text" value={d.link_url ?? ""} onChange={set("link_url")} placeholder="https://" />
+      </Field>
+      <div className="field">
+        <span className="label">Description</span>
+        <RichTextEditor
+          value={d.description_html ?? ""}
+          onChange={(v) => setD((cur) => ({ ...cur, description_html: v }))}
+          minHeight={200}
+          placeholder="What you did and what changed because of it. Bullet points work well."
+          label={`${titleLabel} description`}
+        />
+      </div>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        <button className="btn btn-primary" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+        <button type="button" className="btn" onClick={onCancel} disabled={busy}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function EntriesPanel({ sections }: { sections: ResumeSection[] }) {
+  const supabase = getBrowserSupabase();
+  const [rows, setRows] = useState<ResumeEntry[] | null>(null);
+  const [editing, setEditing] = useState<Draft | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const load = useCallback(async () => {
+    const { data, error } = await supabase.from("resume_entries").select("*").in("section", sections).order("sort_order").order("start_month", { ascending: false });
+    if (error) setError(error.message);
+    else setRows((data ?? []) as ResumeEntry[]);
+  }, [supabase, sections]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
+    load();
+  }, [load]);
+
+  async function save(d: Draft) {
+    setError("");
+    setNotice("");
+    if (!d.title.trim()) return setError("Add a title.");
+    if (d.start_month && d.end_month && d.end_month < d.start_month) return setError("The end date is before the start date.");
+    setBusy(true);
+    const fields = {
+      section: d.section,
+      title: d.title.trim(),
+      organization: d.organization?.trim() || null,
+      location: d.location?.trim() || null,
+      start_month: d.start_month || null,
+      end_month: d.is_current ? null : d.end_month || null,
+      is_current: d.is_current,
+      description_html: d.description_html || null,
+      link_url: cleanUrl(d.link_url ?? ""),
+    };
+    const res = d.id
+      ? await supabase.from("resume_entries").update(fields).eq("id", d.id).select("id")
+      : await supabase.from("resume_entries").insert({ ...fields, sort_order: rows?.length ?? 0 }).select("id");
+    setBusy(false);
+    if (res.error) return setError(friendlyError(res.error.message));
+    if (!res.data?.length) return setError(friendlyError("row-level security"));
+    setEditing(null);
+    setNotice("Saved.");
+    await load();
+  }
+
+  async function move(index: number, dir: -1 | 1) {
+    if (!rows) return;
+    const next = [...rows];
+    const j = index + dir;
+    if (j < 0 || j >= next.length) return;
+    [next[index], next[j]] = [next[j], next[index]];
+    setRows(next);
+    await Promise.all(next.map((r, i) => (r.sort_order === i ? null : supabase.from("resume_entries").update({ sort_order: i }).eq("id", r.id))));
+    await load();
+  }
+
+  async function toggle(r: ResumeEntry) {
+    const { error } = await supabase.from("resume_entries").update({ visible: !r.visible }).eq("id", r.id);
+    if (error) setError(friendlyError(error.message));
+    await load();
+  }
+
+  async function remove(r: ResumeEntry) {
+    if (!window.confirm(`Delete "${r.title}"? This can't be undone.`)) return;
+    const { error } = await supabase.from("resume_entries").delete().eq("id", r.id);
+    if (error) setError(friendlyError(error.message));
+    if (editing?.id === r.id) setEditing(null);
+    await load();
+  }
+
+  const noun = sections.length > 1 ? "item" : SECTION_LABELS[sections[0]].toLowerCase() === "experience" ? "job" : "entry";
+
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <p className="muted">Use the arrows to set the order on the resume. Hidden items stay here but don&apos;t show on the site.</p>
+        {!editing && (
+          <button className="btn btn-primary" onClick={() => { setNotice(""); setEditing(emptyDraft(sections[0])); }}>
+            Add {noun}
+          </button>
+        )}
+      </div>
+      <Status error={error} notice={notice} />
+      {editing && !editing.id && <EntryForm draft={editing} sections={sections} busy={busy} onSave={save} onCancel={() => setEditing(null)} />}
+      {rows === null && <p className="muted">Loading…</p>}
+      {rows?.length === 0 && !editing && <p className="muted">Nothing here yet.</p>}
+      <ul style={{ listStyle: "none", display: "grid", gap: 12 }}>
+        {rows?.map((r, i) =>
+          editing?.id === r.id ? (
+            <li key={r.id}>
+              <EntryForm draft={{ ...r, organization: r.organization ?? "", location: r.location ?? "", start_month: r.start_month ?? "", end_month: r.end_month ?? "", description_html: r.description_html ?? "", link_url: r.link_url ?? "" }} sections={sections} busy={busy} onSave={save} onCancel={() => setEditing(null)} />
+            </li>
+          ) : (
+            <li key={r.id} className="glass" style={{ padding: "16px 18px", display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", opacity: r.visible ? 1 : 0.6 }}>
+              <div style={{ display: "grid", gap: 2 }}>
+                <button className="btn" style={{ minHeight: 30, padding: "2px 10px" }} aria-label={`Move ${r.title} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+                <button className="btn" style={{ minHeight: 30, padding: "2px 10px" }} aria-label={`Move ${r.title} down`} disabled={i === rows.length - 1} onClick={() => move(i, 1)}>↓</button>
+              </div>
+              <div style={{ flex: "1 1 260px", minWidth: 0, display: "grid", gap: 4 }}>
+                <span style={{ fontWeight: 600, color: "var(--ink)" }}>
+                  {r.title}
+                  {r.organization ? <span className="muted" style={{ fontWeight: 400 }}> · {r.organization}</span> : null}
+                </span>
+                <span className="hint">
+                  {sections.length > 1 && <>{SECTION_LABELS[r.section]} · </>}
+                  {formatRange(r) || "No dates"}
+                  {r.location ? ` · ${r.location}` : ""}
+                </span>
+              </div>
+              {!r.visible && <span className="chip" style={{ color: "var(--sand)" }}>Hidden</span>}
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button className="btn" onClick={() => { setNotice(""); setEditing({ ...r }); }}>Edit</button>
+                <button className="btn" onClick={() => toggle(r)}>{r.visible ? "Hide" : "Show"}</button>
+                <button className="btn btn-outline" onClick={() => remove(r)}>Delete</button>
+              </div>
+            </li>
+          ),
+        )}
+      </ul>
+    </div>
+  );
+}
+
+// ---------------- Skills ----------------
+function SkillsPanel() {
+  const supabase = getBrowserSupabase();
+  const [rows, setRows] = useState<ResumeSkill[] | null>(null);
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState("");
+  const [level, setLevel] = useState<SkillLevel | "">("");
+  const [years, setYears] = useState("");
+  const [editId, setEditId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const { data, error } = await supabase.from("resume_skills").select("*").order("sort_order").order("name");
+    if (error) setError(error.message);
+    else setRows((data ?? []) as ResumeSkill[]);
+  }, [supabase]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
+    load();
+  }, [load]);
+
+  function reset() {
+    setEditId(null);
+    setName("");
+    setCategory("");
+    setLevel("");
+    setYears("");
+  }
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    if (!name.trim()) return setError("Add a skill name.");
+    const y = years.trim() ? Number(years) : null;
+    if (y !== null && (Number.isNaN(y) || y < 0 || y >= 100)) return setError("Years should be a number like 2 or 1.5.");
+    setBusy(true);
+    const fields = { name: name.trim(), category: category.trim() || null, level: level || null, years: y };
+    const res = editId
+      ? await supabase.from("resume_skills").update(fields).eq("id", editId).select("id")
+      : await supabase.from("resume_skills").insert({ ...fields, sort_order: rows?.length ?? 0 }).select("id");
+    setBusy(false);
+    if (res.error) return setError(friendlyError(res.error.message));
+    reset();
+    await load();
+  }
+
+  function startEdit(s: ResumeSkill) {
+    setEditId(s.id);
+    setName(s.name);
+    setCategory(s.category ?? "");
+    setLevel(s.level ?? "");
+    setYears(s.years?.toString() ?? "");
+  }
+
+  async function toggle(s: ResumeSkill) {
+    await supabase.from("resume_skills").update({ visible: !s.visible }).eq("id", s.id);
+    await load();
+  }
+
+  async function remove(s: ResumeSkill) {
+    if (!window.confirm(`Delete ${s.name}?`)) return;
+    const { error } = await supabase.from("resume_skills").delete().eq("id", s.id);
+    if (error) setError(friendlyError(error.message));
+    if (editId === s.id) reset();
+    await load();
+  }
+
+  const categories = Array.from(new Set((rows ?? []).map((r) => r.category).filter(Boolean))) as string[];
+
+  return (
+    <div style={{ display: "grid", gap: 20 }}>
+      <form onSubmit={save} className="glass" style={{ padding: 22, display: "grid", gap: 14 }}>
+        <h2 className="section-heading" style={{ fontSize: 18 }}>{editId ? "Edit skill" : "Add a skill"}<span className="us">_</span></h2>
+        <div style={{ display: "grid", gap: 14, gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+          <Field label="Skill"><input type="text" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} placeholder="TypeScript" /></Field>
+          <Field label="Category">
+            <input type="text" maxLength={100} list="skill-categories" value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Languages" />
+          </Field>
+          <label className="field">
+            <span className="label">Level</span>
+            <select value={level} onChange={(e) => setLevel(e.target.value as SkillLevel | "")} style={selectStyle}>
+              <option value="">—</option>
+              {SKILL_LEVELS.map((l) => <option key={l} value={l}>{l[0].toUpperCase() + l.slice(1)}</option>)}
+            </select>
+          </label>
+          <Field label="Years"><input type="number" min={0} max={99} step={0.5} value={years} onChange={(e) => setYears(e.target.value)} /></Field>
+        </div>
+        <datalist id="skill-categories">{categories.map((c) => <option key={c} value={c} />)}</datalist>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div style={{ display: "flex", gap: 10 }}>
+          <button className="btn btn-primary" disabled={busy}>{editId ? "Save skill" : "Add skill"}</button>
+          {editId && <button type="button" className="btn" onClick={reset}>Cancel</button>}
+        </div>
+      </form>
+
+      {rows === null ? (
+        <p className="muted">Loading…</p>
+      ) : rows.length === 0 ? (
+        <p className="muted">No skills yet.</p>
+      ) : (
+        <div className="glass" style={{ padding: 8, overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 15 }}>
+            <thead>
+              <tr style={{ textAlign: "left" }}>
+                {["Skill", "Category", "Level", "Years", ""].map((h) => (
+                  <th key={h} scope="col" className="label" style={{ padding: "10px 12px" }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((s) => (
+                <tr key={s.id} style={{ borderTop: "1px solid var(--line)", opacity: s.visible ? 1 : 0.55 }}>
+                  <td style={{ padding: "10px 12px", fontWeight: 600 }}>{s.name}</td>
+                  <td style={{ padding: "10px 12px" }} className="muted">{s.category}</td>
+                  <td style={{ padding: "10px 12px" }} className="muted">{s.level}</td>
+                  <td style={{ padding: "10px 12px" }} className="muted">{s.years ?? ""}</td>
+                  <td style={{ padding: "6px 12px", textAlign: "right", whiteSpace: "nowrap" }}>
+                    <button className="btn" style={{ minHeight: 36, padding: "6px 12px" }} onClick={() => startEdit(s)}>Edit</button>{" "}
+                    <button className="btn" style={{ minHeight: 36, padding: "6px 12px" }} onClick={() => toggle(s)}>{s.visible ? "Hide" : "Show"}</button>{" "}
+                    <button className="btn btn-outline" style={{ minHeight: 36, padding: "6px 12px" }} onClick={() => remove(s)}>Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ResumeAdmin() {
+  const [tab, setTab] = useState<Tab>("profile");
+  const current = TABS.find((t) => t.id === tab)!;
+  return (
+    <>
+      <p className="label" style={{ marginTop: 24 }}>
+        <Link href="/admin">Admin</Link> {"//"} Resume
+      </p>
+      <h1 className="page-title">Resume</h1>
+      <p className="muted" style={{ marginTop: 14, maxWidth: 680 }}>
+        Everything here feeds the resume page on the site. Each section saves on its own, so save before switching tabs.
+      </p>
+      <div role="tablist" aria-label="Resume sections" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 28, marginBottom: 24 }}>
+        {TABS.map((t) => (
+          <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "btn btn-outline" : "btn"} onClick={() => setTab(t.id)}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" aria-label={current.label}>
+        {tab === "profile" && <ProfilePanel />}
+        {current.sections && <EntriesPanel key={tab} sections={current.sections} />}
+        {tab === "skills" && <SkillsPanel />}
+      </div>
+    </>
+  );
+}
+
+export default function ResumeAdminPage() {
+  return <AdminGate>{() => <ResumeAdmin />}</AdminGate>;
+}
