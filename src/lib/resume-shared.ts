@@ -38,6 +38,7 @@ export type ResumeEntry = {
   end_month: string | null;
   is_current: boolean;
   description_html: string | null;
+  achievements: string[];
   link_url: string | null;
   visible: boolean;
   sort_order: number;

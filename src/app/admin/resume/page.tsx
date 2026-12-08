@@ -65,6 +65,101 @@ function Status({ error, notice }: { error: string; notice: string }) {
 
 const selectStyle: React.CSSProperties = { font: "inherit", color: "var(--ink)", background: "var(--field)", border: "1px solid var(--gline)", borderRadius: 10, padding: "12px 14px" };
 
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const THIS_YEAR = new Date().getFullYear();
+const YEARS = Array.from({ length: THIS_YEAR + 6 - 1980 + 1 }, (_, i) => THIS_YEAR + 6 - i);
+
+// Month + year dropdowns that store "YYYY-MM", so every browser shows the same picker.
+function MonthYear({ label, value, onChange, disabled }: { label: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  const [y, m] = value ? value.split("-") : ["", ""];
+  function update(nextY: string, nextM: string) {
+    if (!nextY && !nextM) onChange("");
+    else onChange(`${nextY || THIS_YEAR}-${nextM || "01"}`);
+  }
+  return (
+    <fieldset className="field" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} disabled={disabled}>
+      <legend className="label" style={{ marginBottom: 6 }}>{label}</legend>
+      <div style={{ display: "flex", gap: 8 }}>
+        <select aria-label={`${label} month`} value={m} onChange={(e) => update(y, e.target.value)} style={{ ...selectStyle, flex: 1, minWidth: 0, opacity: disabled ? 0.5 : 1 }}>
+          <option value="">Month</option>
+          {MONTHS.map((name, i) => <option key={name} value={String(i + 1).padStart(2, "0")}>{name}</option>)}
+        </select>
+        <select aria-label={`${label} year`} value={y} onChange={(e) => update(e.target.value, m)} style={{ ...selectStyle, flex: 1, minWidth: 0, opacity: disabled ? 0.5 : 1 }}>
+          <option value="">Year</option>
+          {YEARS.map((yr) => <option key={yr} value={yr}>{yr}</option>)}
+        </select>
+        {value && !disabled && (
+          <button type="button" className="btn" style={{ padding: "0 12px" }} aria-label={`Clear ${label}`} onClick={() => onChange("")}>×</button>
+        )}
+      </div>
+    </fieldset>
+  );
+}
+
+// One achievement per line: add, edit, reorder and remove.
+function AchievementsList({ items, onChange }: { items: string[]; onChange: (items: string[]) => void }) {
+  const [draft, setDraft] = useState("");
+  function add() {
+    const t = draft.trim();
+    if (!t) return;
+    onChange([...items, t]);
+    setDraft("");
+  }
+  function move(i: number, dir: -1 | 1) {
+    const j = i + dir;
+    if (j < 0 || j >= items.length) return;
+    const next = [...items];
+    [next[i], next[j]] = [next[j], next[i]];
+    onChange(next);
+  }
+  const small: React.CSSProperties = { minHeight: 36, padding: "4px 10px" };
+  return (
+    <div className="field">
+      <span className="label">Achievements</span>
+      <span className="hint">One per line, shown as a list under this entry. Use the arrows to put the strongest first.</span>
+      {items.length > 0 && (
+        <ol style={{ listStyle: "none", display: "grid", gap: 8, padding: 0 }}>
+          {items.map((item, i) => (
+            <li key={i} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <span className="hint" aria-hidden="true" style={{ width: 20, textAlign: "right" }}>{i + 1}.</span>
+              <input
+                type="text"
+                aria-label={`Achievement ${i + 1}`}
+                value={item}
+                maxLength={300}
+                onChange={(e) => onChange(items.map((x, k) => (k === i ? e.target.value : x)))}
+                style={{ flex: 1, minWidth: 0, font: "inherit", color: "var(--ink)", background: "var(--field)", border: "1px solid var(--gline)", borderRadius: 10, padding: "10px 12px" }}
+              />
+              <button type="button" className="btn" style={small} aria-label={`Move achievement ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+              <button type="button" className="btn" style={small} aria-label={`Move achievement ${i + 1} down`} disabled={i === items.length - 1} onClick={() => move(i, 1)}>↓</button>
+              <button type="button" className="btn btn-outline" style={small} aria-label={`Remove achievement ${i + 1}`} onClick={() => onChange(items.filter((_, k) => k !== i))}>×</button>
+            </li>
+          ))}
+        </ol>
+      )}
+      <div style={{ display: "flex", gap: 8 }}>
+        <input
+          type="text"
+          aria-label="New achievement"
+          value={draft}
+          maxLength={300}
+          placeholder="e.g. Dean's List, 4 semesters"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+          style={{ flex: 1, minWidth: 0, font: "inherit", color: "var(--ink)", background: "var(--field)", border: "1px solid var(--gline)", borderRadius: 10, padding: "10px 12px" }}
+        />
+        <button type="button" className="btn" onClick={add} disabled={!draft.trim()}>Add</button>
+      </div>
+    </div>
+  );
+}
+
 // ---------------- Profile & PDF ----------------
 function ProfilePanel() {
   const supabase = getBrowserSupabase();
@@ -190,7 +285,7 @@ function ProfilePanel() {
 type Draft = Omit<ResumeEntry, "id" | "sort_order" | "visible"> & { id?: string };
 
 function emptyDraft(section: ResumeSection): Draft {
-  return { section, title: "", organization: "", location: "", start_month: "", end_month: "", is_current: false, description_html: "", link_url: "" };
+  return { section, title: "", organization: "", location: "", start_month: "", end_month: "", is_current: false, description_html: "", achievements: [], link_url: "" };
 }
 
 const TITLE_LABEL: Record<ResumeSection, [string, string]> = {
@@ -228,10 +323,13 @@ function EntryForm({ draft, sections, onSave, onCancel, busy }: { draft: Draft; 
         <Field label={titleLabel}><input type="text" required maxLength={200} value={d.title} onChange={set("title")} /></Field>
         <Field label={orgLabel}><input type="text" maxLength={200} value={d.organization ?? ""} onChange={set("organization")} /></Field>
         <Field label="Location"><input type="text" maxLength={200} value={d.location ?? ""} onChange={set("location")} placeholder="City or Remote" /></Field>
-        <Field label="Start"><input type="month" value={d.start_month ?? ""} onChange={set("start_month")} /></Field>
-        <Field label={d.section === "certification" || d.section === "award" ? "Date / expires" : "End"}>
-          <input type="month" value={d.end_month ?? ""} onChange={set("end_month")} disabled={d.is_current} />
-        </Field>
+        <MonthYear label="Start" value={d.start_month ?? ""} onChange={(v) => setD((cur) => ({ ...cur, start_month: v }))} />
+        <MonthYear
+          label={d.section === "certification" || d.section === "award" ? "Date / expires" : d.section === "education" ? "End (or expected)" : "End"}
+          value={d.end_month ?? ""}
+          onChange={(v) => setD((cur) => ({ ...cur, end_month: v }))}
+          disabled={d.is_current}
+        />
         <label style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 44, alignSelf: "end" }}>
           <input type="checkbox" checked={d.is_current} onChange={(e) => setD({ ...d, is_current: e.target.checked, end_month: e.target.checked ? "" : d.end_month })} style={{ width: 20, height: 20 }} />
           {d.section === "education" ? "Still studying here" : "I'm still here / ongoing"}
@@ -240,8 +338,9 @@ function EntryForm({ draft, sections, onSave, onCancel, busy }: { draft: Draft; 
       <Field label="Link (optional)" hint="A company site, credential URL or project page.">
         <input type="text" value={d.link_url ?? ""} onChange={set("link_url")} placeholder="https://" />
       </Field>
+      <AchievementsList items={d.achievements} onChange={(achievements) => setD((cur) => ({ ...cur, achievements }))} />
       <div className="field">
-        <span className="label">Description</span>
+        <span className="label">Description (optional)</span>
         <RichTextEditor
           value={d.description_html ?? ""}
           onChange={(v) => setD((cur) => ({ ...cur, description_html: v }))}
@@ -292,6 +391,7 @@ function EntriesPanel({ sections }: { sections: ResumeSection[] }) {
       end_month: d.is_current ? null : d.end_month || null,
       is_current: d.is_current,
       description_html: d.description_html || null,
+      achievements: d.achievements.map((a) => a.trim()).filter(Boolean),
       link_url: cleanUrl(d.link_url ?? ""),
     };
     const res = d.id
@@ -350,7 +450,7 @@ function EntriesPanel({ sections }: { sections: ResumeSection[] }) {
         {rows?.map((r, i) =>
           editing?.id === r.id ? (
             <li key={r.id}>
-              <EntryForm draft={{ ...r, organization: r.organization ?? "", location: r.location ?? "", start_month: r.start_month ?? "", end_month: r.end_month ?? "", description_html: r.description_html ?? "", link_url: r.link_url ?? "" }} sections={sections} busy={busy} onSave={save} onCancel={() => setEditing(null)} />
+              <EntryForm draft={{ ...r, organization: r.organization ?? "", location: r.location ?? "", start_month: r.start_month ?? "", end_month: r.end_month ?? "", description_html: r.description_html ?? "", achievements: r.achievements ?? [], link_url: r.link_url ?? "" }} sections={sections} busy={busy} onSave={save} onCancel={() => setEditing(null)} />
             </li>
           ) : (
             <li key={r.id} className="glass" style={{ padding: "16px 18px", display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", opacity: r.visible ? 1 : 0.6 }}>
@@ -367,6 +467,7 @@ function EntriesPanel({ sections }: { sections: ResumeSection[] }) {
                   {sections.length > 1 && <>{SECTION_LABELS[r.section]} · </>}
                   {formatRange(r) || "No dates"}
                   {r.location ? ` · ${r.location}` : ""}
+                  {r.achievements?.length ? ` · ${r.achievements.length} achievement${r.achievements.length === 1 ? "" : "s"}` : ""}
                 </span>
               </div>
               {!r.visible && <span className="chip" style={{ color: "var(--sand)" }}>Hidden</span>}
