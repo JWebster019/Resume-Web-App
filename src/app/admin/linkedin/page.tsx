@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { refreshLinkedInPosts } from "@/app/actions";
 import { formatPostDate, isLinkedInUrl } from "@/lib/linkedin-shared";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
@@ -45,6 +45,10 @@ function LinkedInAdmin() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // Set while editing a saved post; null means the form adds a new one.
+  const [editing, setEditing] = useState<Row | null>(null);
+  const [removeImage, setRemoveImage] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const load = useCallback(async () => {
     const { data, error } = await supabase
@@ -71,6 +75,38 @@ function LinkedInAdmin() {
     setNotice(message);
   }
 
+  const mediaPrefix = supabase.storage.from("media").getPublicUrl("").data.publicUrl;
+
+  // Deletes an uploaded image from storage; links to other sites are left alone.
+  async function deleteStoredImage(image: string | null) {
+    if (image?.startsWith(mediaPrefix)) {
+      await supabase.storage.from("media").remove([image.slice(mediaPrefix.length)]);
+    }
+  }
+
+  function resetForm() {
+    setEditing(null);
+    setRemoveImage(false);
+    setUrl("");
+    setExcerpt("");
+    setDate(today());
+    setFile(null);
+    setFileKey((k) => k + 1);
+  }
+
+  function startEdit(row: Row) {
+    setError("");
+    setNotice("");
+    setEditing(row);
+    setRemoveImage(false);
+    setUrl(row.url);
+    setExcerpt(row.excerpt ?? "");
+    setDate((row.published_at ?? row.created_at).slice(0, 10));
+    setFile(null);
+    setFileKey((k) => k + 1);
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setError("");
@@ -87,7 +123,7 @@ function LinkedInAdmin() {
 
     setSaving(true);
     try {
-      let image: string | null = null;
+      let image: string | null = editing && !removeImage ? editing.image : null;
       if (file) {
         const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
         const path = `linkedin/${crypto.randomUUID()}.${ext}`;
@@ -95,19 +131,24 @@ function LinkedInAdmin() {
         if (up.error) throw new Error(up.error.message);
         image = supabase.storage.from("media").getPublicUrl(path).data.publicUrl;
       }
-      const { error } = await supabase.from("linkedin_posts").insert({
+      const fields = {
         url: cleanUrl,
         excerpt: excerpt.trim() || null,
         image,
         published_at: date ? new Date(`${date}T12:00:00Z`).toISOString() : null,
-      });
-      if (error) throw new Error(error.message);
-      setUrl("");
-      setExcerpt("");
-      setDate(today());
-      setFile(null);
-      setFileKey((k) => k + 1);
-      await afterChange("Saved. It's live on the blog and home page.");
+      };
+      if (editing) {
+        const { data, error } = await supabase.from("linkedin_posts").update(fields).eq("id", editing.id).select("id");
+        if (error) throw new Error(error.message);
+        if (!data?.length) throw new Error("row-level security: nothing was updated");
+        if (editing.image !== image) await deleteStoredImage(editing.image);
+      } else {
+        const { error } = await supabase.from("linkedin_posts").insert(fields);
+        if (error) throw new Error(error.message);
+      }
+      const wasEditing = Boolean(editing);
+      resetForm();
+      await afterChange(wasEditing ? "Changes saved. The site shows them now." : "Saved. It's live on the blog and home page.");
     } catch (err) {
       setError(friendlyError((err as Error).message));
     } finally {
@@ -130,10 +171,8 @@ function LinkedInAdmin() {
       setError(friendlyError(error.message));
       return;
     }
-    const prefix = supabase.storage.from("media").getPublicUrl("").data.publicUrl;
-    if (row.image?.startsWith(prefix)) {
-      await supabase.storage.from("media").remove([row.image.slice(prefix.length)]);
-    }
+    await deleteStoredImage(row.image);
+    if (editing?.id === row.id) resetForm();
     await afterChange("Deleted.");
   }
 
@@ -147,9 +186,10 @@ function LinkedInAdmin() {
         Add a post after you publish it on LinkedIn. The three newest show on the blog, and the newest one shows on the home page.
       </p>
 
-      <form onSubmit={save} className="glass brackets" style={{ display: "grid", gap: 18, padding: 24, marginTop: 32, maxWidth: 760 }}>
+      <form ref={formRef} onSubmit={save} className="glass brackets" style={{ display: "grid", gap: 18, padding: 24, marginTop: 32, maxWidth: 760, scrollMarginTop: 24 }}>
         <h2 className="section-heading" style={{ fontSize: 20 }}>
-          Add LinkedIn post<span className="us">_</span>
+          {editing ? "Edit LinkedIn post" : "Add LinkedIn post"}
+          <span className="us">_</span>
         </h2>
         <label className="field">
           <span className="label">Post link</span>
@@ -167,16 +207,33 @@ function LinkedInAdmin() {
             <input type="date" value={date} max={maxDate} onChange={(e) => setDate(e.target.value)} />
           </label>
           <label className="field">
-            <span className="label">Image (optional)</span>
+            <span className="label">{editing?.image ? "Replace image (optional)" : "Image (optional)"}</span>
             <input key={fileKey} type="file" accept={IMAGE_TYPES.join(",")} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
           </label>
         </div>
+        {editing?.image && !file && (
+          <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
+            {!removeImage && (
+              // eslint-disable-next-line @next/next/no-img-element -- admin preview of the current image
+              <img src={editing.image} alt="Current image" style={{ width: 120, aspectRatio: "1.91 / 1", objectFit: "cover", borderRadius: 10, border: "1px solid var(--gline)" }} />
+            )}
+            <label style={{ display: "inline-flex", gap: 8, alignItems: "center", minHeight: 44, cursor: "pointer" }} className="hint">
+              <input type="checkbox" checked={removeImage} onChange={(e) => setRemoveImage(e.target.checked)} />
+              Remove the current image
+            </label>
+          </div>
+        )}
         {error && <p className="error" role="alert">{error}</p>}
         {notice && <p className="hint" role="status" style={{ color: "var(--cyT)" }}>{notice}</p>}
-        <div>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
           <button className="btn btn-primary" disabled={saving}>
-            {saving ? "Saving…" : "Add to site"}
+            {saving ? "Saving…" : editing ? "Save changes" : "Add to site"}
           </button>
+          {editing && (
+            <button type="button" className="btn" onClick={resetForm} disabled={saving}>
+              Cancel
+            </button>
+          )}
         </div>
       </form>
 
@@ -188,10 +245,15 @@ function LinkedInAdmin() {
         {rows.length === 0 && !loadError && <p className="muted" style={{ marginTop: 16 }}>No LinkedIn posts yet.</p>}
         <ul style={{ listStyle: "none", display: "grid", gap: 14, marginTop: 20 }}>
           {rows.map((row) => (
-            <li key={row.id} className="glass" style={{ padding: 18, display: "grid", gap: 10, opacity: row.visible ? 1 : 0.6 }}>
+            <li
+              key={row.id}
+              className="glass"
+              style={{ padding: 18, display: "grid", gap: 10, opacity: row.visible ? 1 : 0.6, borderColor: editing?.id === row.id ? "var(--cy)" : undefined }}
+            >
               <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
                 <span className="chip">{formatPostDate(row)}</span>
                 {!row.visible && <span className="chip" style={{ color: "var(--sand)" }}>Hidden</span>}
+                {editing?.id === row.id && <span className="chip">Editing</span>}
                 <a href={row.url} target="_blank" rel="noopener noreferrer" className="hint" style={{ overflowWrap: "anywhere" }}>
                   {row.url}
                 </a>
@@ -202,6 +264,7 @@ function LinkedInAdmin() {
                 </p>
               )}
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                <button className="btn" onClick={() => startEdit(row)}>Edit</button>
                 <button className="btn" onClick={() => toggle(row)}>{row.visible ? "Hide" : "Show"}</button>
                 <button className="btn btn-outline" onClick={() => remove(row)}>Delete</button>
               </div>
