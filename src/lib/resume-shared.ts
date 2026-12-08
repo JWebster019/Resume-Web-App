@@ -89,3 +89,21 @@ export type ResumeProject = {
   resume_featured: boolean;
   resume_sort: number;
 };
+
+// Tools & platforms: categories with a short description, tools linked to one or more categories.
+export type ToolCategory = {
+  id: string;
+  name: string;
+  description: string | null;
+  visible: boolean;
+  sort_order: number;
+};
+
+export type Tool = {
+  id: string;
+  name: string;
+  visible: boolean;
+  sort_order: number;
+};
+
+export type ToolLink = { tool_id: string; category_id: string };

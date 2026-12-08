@@ -14,11 +14,14 @@ import {
   type ResumeSection,
   type ResumeSkill,
   type SkillLevel,
+  type Tool,
+  type ToolCategory,
+  type ToolLink,
 } from "@/lib/resume-shared";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { AdminGate } from "../AdminGate";
 
-type Tab = "profile" | "about" | "experience" | "leadership" | "projects" | "education" | "more" | "skills";
+type Tab = "profile" | "about" | "experience" | "leadership" | "projects" | "education" | "more" | "skills" | "tools";
 const TABS: { id: Tab; label: string; sections?: ResumeSection[] }[] = [
   { id: "profile", label: "Profile & PDF" },
   { id: "about", label: "About & direction" },
@@ -28,6 +31,7 @@ const TABS: { id: Tab; label: string; sections?: ResumeSection[] }[] = [
   { id: "education", label: "Education", sections: ["education"] },
   { id: "more", label: "Certifications & more", sections: ["certification", "award", "volunteer"] },
   { id: "skills", label: "Skills" },
+  { id: "tools", label: "Tools & platforms" },
 ];
 
 const MAX_PDF_BYTES = 25 * 1024 * 1024;
@@ -887,6 +891,342 @@ function SkillsPanel() {
   );
 }
 
+// ---------------- Tools & platforms ----------------
+const toolChip: React.CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 8,
+  fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+  fontSize: 13,
+  color: "var(--ink)",
+  background: "var(--field)",
+  border: "1px solid var(--gline)",
+  borderRadius: 6,
+  padding: "5px 10px",
+};
+const dot = <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: 99, background: "var(--cyT)", flex: "none" }} />;
+const smallBtn: React.CSSProperties = { minHeight: 36, padding: "6px 12px" };
+
+function ToolsPanel() {
+  const supabase = getBrowserSupabase();
+  const [cats, setCats] = useState<ToolCategory[] | null>(null);
+  const [tools, setTools] = useState<Tool[]>([]);
+  const [links, setLinks] = useState<ToolLink[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  // Category form
+  const [catId, setCatId] = useState<string | null>(null);
+  const [catName, setCatName] = useState("");
+  const [catDesc, setCatDesc] = useState("");
+
+  // Tool form
+  const [toolId, setToolId] = useState<string | null>(null);
+  const [toolName, setToolName] = useState("");
+  const [toolCats, setToolCats] = useState<string[]>([]);
+
+  // Quick-add input per category card
+  const [quick, setQuick] = useState<Record<string, string>>({});
+
+  const load = useCallback(async () => {
+    const [c, t, l] = await Promise.all([
+      supabase.from("resume_tool_categories").select("*").order("sort_order").order("created_at"),
+      supabase.from("resume_tools").select("*").order("sort_order").order("name"),
+      supabase.from("resume_tool_links").select("tool_id, category_id"),
+    ]);
+    const err = c.error || t.error || l.error;
+    if (err) return setError(friendlyError(err.message));
+    setCats((c.data ?? []) as ToolCategory[]);
+    setTools((t.data ?? []) as Tool[]);
+    setLinks((l.data ?? []) as ToolLink[]);
+  }, [supabase]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
+    load();
+  }, [load]);
+
+  const toolsIn = (categoryId: string) => {
+    const ids = new Set(links.filter((l) => l.category_id === categoryId).map((l) => l.tool_id));
+    return tools.filter((t) => ids.has(t.id));
+  };
+  const catsOf = (id: string) => {
+    const ids = new Set(links.filter((l) => l.tool_id === id).map((l) => l.category_id));
+    return (cats ?? []).filter((c) => ids.has(c.id));
+  };
+
+  async function run(fn: () => Promise<{ error: { message: string } | null } | void>) {
+    setError("");
+    setBusy(true);
+    const res = await fn();
+    setBusy(false);
+    if (res && res.error) setError(friendlyError(res.error.message));
+    await load();
+    return !(res && res.error);
+  }
+
+  // ----- categories -----
+  function resetCat() {
+    setCatId(null);
+    setCatName("");
+    setCatDesc("");
+  }
+  async function saveCat(e: React.FormEvent) {
+    e.preventDefault();
+    if (!catName.trim()) return setError("Give the category a name.");
+    const fields = { name: catName.trim(), description: catDesc.trim() || null };
+    const ok = await run(async () =>
+      catId
+        ? supabase.from("resume_tool_categories").update(fields).eq("id", catId)
+        : supabase.from("resume_tool_categories").insert({ ...fields, sort_order: cats?.length ?? 0 }),
+    );
+    if (ok) resetCat();
+  }
+  async function moveCat(i: number, dir: -1 | 1) {
+    if (!cats) return;
+    const j = i + dir;
+    if (j < 0 || j >= cats.length) return;
+    const order = [...cats];
+    [order[i], order[j]] = [order[j], order[i]];
+    await run(async () => {
+      const results = await Promise.all(order.map((c, k) => supabase.from("resume_tool_categories").update({ sort_order: k }).eq("id", c.id)));
+      return results.find((r) => r.error) ?? { error: null };
+    });
+  }
+  async function removeCat(c: ToolCategory) {
+    if (!window.confirm(`Delete the "${c.name}" category? Its tools stay in your tool list.`)) return;
+    if (catId === c.id) resetCat();
+    await run(async () => supabase.from("resume_tool_categories").delete().eq("id", c.id));
+  }
+
+  // Add a tool to a category by name: reuses an existing tool with the same name.
+  async function quickAdd(categoryId: string) {
+    const name = (quick[categoryId] ?? "").trim();
+    if (!name) return;
+    const ok = await run(async () => {
+      let tool = tools.find((t) => t.name.toLowerCase() === name.toLowerCase());
+      if (!tool) {
+        const ins = await supabase.from("resume_tools").insert({ name, sort_order: tools.length }).select("*").single();
+        if (ins.error) return ins;
+        tool = ins.data as Tool;
+      }
+      if (links.some((l) => l.tool_id === tool.id && l.category_id === categoryId)) return { error: null };
+      return supabase.from("resume_tool_links").insert({ tool_id: tool.id, category_id: categoryId });
+    });
+    if (ok) setQuick((q) => ({ ...q, [categoryId]: "" }));
+  }
+  async function unlink(toolIdToRemove: string, categoryId: string) {
+    await run(async () => supabase.from("resume_tool_links").delete().eq("tool_id", toolIdToRemove).eq("category_id", categoryId));
+  }
+
+  // ----- tools -----
+  function resetTool() {
+    setToolId(null);
+    setToolName("");
+    setToolCats([]);
+  }
+  function editTool(t: Tool) {
+    setToolId(t.id);
+    setToolName(t.name);
+    setToolCats(links.filter((l) => l.tool_id === t.id).map((l) => l.category_id));
+  }
+  async function saveTool(e: React.FormEvent) {
+    e.preventDefault();
+    const name = toolName.trim();
+    if (!name) return setError("Give the tool a name.");
+    const ok = await run(async () => {
+      let id = toolId;
+      if (id) {
+        const up = await supabase.from("resume_tools").update({ name }).eq("id", id);
+        if (up.error) return up;
+      } else {
+        const ins = await supabase.from("resume_tools").insert({ name, sort_order: tools.length }).select("id").single();
+        if (ins.error) return ins;
+        id = ins.data.id as string;
+      }
+      const current = links.filter((l) => l.tool_id === id).map((l) => l.category_id);
+      const toRemove = current.filter((c) => !toolCats.includes(c));
+      const toAdd = toolCats.filter((c) => !current.includes(c));
+      if (toRemove.length) {
+        const del = await supabase.from("resume_tool_links").delete().eq("tool_id", id).in("category_id", toRemove);
+        if (del.error) return del;
+      }
+      if (toAdd.length) {
+        const add = await supabase.from("resume_tool_links").insert(toAdd.map((category_id) => ({ tool_id: id, category_id })));
+        if (add.error) return add;
+      }
+      return { error: null };
+    });
+    if (ok) resetTool();
+  }
+  async function moveTool(i: number, dir: -1 | 1) {
+    const j = i + dir;
+    if (j < 0 || j >= tools.length) return;
+    const order = [...tools];
+    [order[i], order[j]] = [order[j], order[i]];
+    await run(async () => {
+      const results = await Promise.all(order.map((t, k) => supabase.from("resume_tools").update({ sort_order: k }).eq("id", t.id)));
+      return results.find((r) => r.error) ?? { error: null };
+    });
+  }
+  async function removeTool(t: Tool) {
+    if (!window.confirm(`Delete ${t.name}? It's removed from every category.`)) return;
+    if (toolId === t.id) resetTool();
+    await run(async () => supabase.from("resume_tools").delete().eq("id", t.id));
+  }
+
+  if (cats === null) return error ? <p className="error" role="alert">{error}</p> : <p className="muted">Loading…</p>;
+
+  const fieldStyle: React.CSSProperties = { font: "inherit", color: "var(--ink)", background: "var(--field)", border: "1px solid var(--gline)", borderRadius: 10, padding: "10px 12px" };
+
+  return (
+    <div style={{ display: "grid", gap: 28 }}>
+      <p className="muted" style={{ maxWidth: 680 }}>
+        Make categories with a short description, then add tools. A tool can sit in more than one category. Hidden items stay here but don&apos;t show on the site.
+      </p>
+      {error && <p className="error" role="alert">{error}</p>}
+
+      {/* Category form */}
+      <form onSubmit={saveCat} className="glass" style={{ padding: 22, display: "grid", gap: 14 }}>
+        <h2 className="section-heading" style={{ fontSize: 18 }}>{catId ? "Edit category" : "Add a category"}<span className="us">_</span></h2>
+        <Field label="Category name"><input type="text" required maxLength={100} value={catName} onChange={(e) => setCatName(e.target.value)} placeholder="Endpoint Management & Automation" /></Field>
+        <Field label="Short description" hint="One or two lines under the category name.">
+          <textarea rows={2} maxLength={400} value={catDesc} onChange={(e) => setCatDesc(e.target.value)} placeholder="Scripted configuration, remote management, security telemetry, and automated deployment." />
+        </Field>
+        <div style={{ display: "flex", gap: 10 }}>
+          <button className="btn btn-primary" disabled={busy}>{catId ? "Save category" : "Add category"}</button>
+          {catId && <button type="button" className="btn" onClick={resetCat}>Cancel</button>}
+        </div>
+      </form>
+
+      {/* Category cards, styled like the resume page */}
+      {cats.length === 0 ? (
+        <p className="muted">No categories yet.</p>
+      ) : (
+        <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}>
+          {cats.map((c, i) => {
+            const inCat = toolsIn(c.id);
+            return (
+              <section key={c.id} className="glass" aria-label={c.name} style={{ padding: 22, display: "grid", gap: 14, alignContent: "start", opacity: c.visible ? 1 : 0.55 }}>
+                <div>
+                  <h3 style={{ fontFamily: "var(--font-display), sans-serif", fontSize: 19, fontWeight: 700, color: "var(--ink)" }}>
+                    {c.name}{!c.visible && <span className="chip" style={{ marginLeft: 10 }}>Hidden</span>}
+                  </h3>
+                  {c.description && <p className="muted" style={{ marginTop: 6, fontSize: 15, lineHeight: 1.55 }}>{c.description}</p>}
+                </div>
+                <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexWrap: "wrap", gap: 8 }}>
+                  {inCat.map((t) => (
+                    <li key={t.id} style={{ ...toolChip, opacity: t.visible ? 1 : 0.55 }}>
+                      {dot}
+                      {t.name}
+                      <button type="button" aria-label={`Remove ${t.name} from ${c.name}`} onClick={() => unlink(t.id, c.id)} disabled={busy} style={{ background: "none", border: 0, color: "var(--mut)", cursor: "pointer", padding: 0, fontSize: 15, lineHeight: 1 }}>×</button>
+                    </li>
+                  ))}
+                  {inCat.length === 0 && <li className="hint">No tools yet.</li>}
+                </ul>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input
+                    type="text"
+                    list="tool-names"
+                    aria-label={`Add a tool to ${c.name}`}
+                    placeholder="Add a tool…"
+                    maxLength={100}
+                    value={quick[c.id] ?? ""}
+                    onChange={(e) => setQuick((q) => ({ ...q, [c.id]: e.target.value }))}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        quickAdd(c.id);
+                      }
+                    }}
+                    style={{ ...fieldStyle, flex: 1, minWidth: 0 }}
+                  />
+                  <button type="button" className="btn" onClick={() => quickAdd(c.id)} disabled={busy || !(quick[c.id] ?? "").trim()}>Add</button>
+                </div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", borderTop: "1px solid var(--line)", paddingTop: 12 }}>
+                  <button className="btn" style={smallBtn} onClick={() => { setCatId(c.id); setCatName(c.name); setCatDesc(c.description ?? ""); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Edit</button>
+                  <button className="btn" style={smallBtn} aria-label={`Move ${c.name} up`} disabled={busy || i === 0} onClick={() => moveCat(i, -1)}>↑</button>
+                  <button className="btn" style={smallBtn} aria-label={`Move ${c.name} down`} disabled={busy || i === cats.length - 1} onClick={() => moveCat(i, 1)}>↓</button>
+                  <button className="btn" style={smallBtn} disabled={busy} onClick={() => run(async () => supabase.from("resume_tool_categories").update({ visible: !c.visible }).eq("id", c.id))}>{c.visible ? "Hide" : "Show"}</button>
+                  <button className="btn btn-outline" style={smallBtn} disabled={busy} onClick={() => removeCat(c)}>Delete</button>
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
+      <datalist id="tool-names">{tools.map((t) => <option key={t.id} value={t.name} />)}</datalist>
+
+      {/* Tool form with category multi-select */}
+      <form onSubmit={saveTool} className="glass" style={{ padding: 22, display: "grid", gap: 14 }}>
+        <h2 className="section-heading" style={{ fontSize: 18 }}>{toolId ? "Edit tool" : "Add a tool"}<span className="us">_</span></h2>
+        <Field label="Tool or platform"><input type="text" required maxLength={100} value={toolName} onChange={(e) => setToolName(e.target.value)} placeholder="PowerShell" /></Field>
+        <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 8 }}>
+          <legend className="label" style={{ marginBottom: 6 }}>Categories (pick any)</legend>
+          {cats.length === 0 ? (
+            <span className="hint">Add a category above first, or save the tool now and pick categories later.</span>
+          ) : (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              {cats.map((c) => {
+                const on = toolCats.includes(c.id);
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setToolCats((s) => (on ? s.filter((x) => x !== c.id) : [...s, c.id]))}
+                    className={on ? "btn btn-outline" : "btn"}
+                    style={{ minHeight: 36, padding: "6px 12px" }}
+                  >
+                    {on ? "✓ " : ""}{c.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </fieldset>
+        <div style={{ display: "flex", gap: 10 }}>
+          <button className="btn btn-primary" disabled={busy}>{toolId ? "Save tool" : "Add tool"}</button>
+          {toolId && <button type="button" className="btn" onClick={resetTool}>Cancel</button>}
+        </div>
+      </form>
+
+      {/* All tools */}
+      {tools.length > 0 && (
+        <div className="glass" style={{ padding: 8, overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 15 }}>
+            <thead>
+              <tr style={{ textAlign: "left" }}>
+                {["Tool", "Categories", ""].map((h) => (
+                  <th key={h} scope="col" className="label" style={{ padding: "10px 12px" }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {tools.map((t, i) => {
+                const tc = catsOf(t.id);
+                return (
+                  <tr key={t.id} style={{ borderTop: "1px solid var(--line)", opacity: t.visible ? 1 : 0.55 }}>
+                    <td style={{ padding: "10px 12px", fontWeight: 600 }}>{t.name}</td>
+                    <td style={{ padding: "10px 12px" }} className="muted">{tc.length ? tc.map((c) => c.name).join(", ") : <span className="hint">None yet</span>}</td>
+                    <td style={{ padding: "6px 12px", textAlign: "right", whiteSpace: "nowrap" }}>
+                      <button className="btn" style={smallBtn} onClick={() => editTool(t)}>Edit</button>{" "}
+                      <button className="btn" style={smallBtn} aria-label={`Move ${t.name} up`} disabled={busy || i === 0} onClick={() => moveTool(i, -1)}>↑</button>{" "}
+                      <button className="btn" style={smallBtn} aria-label={`Move ${t.name} down`} disabled={busy || i === tools.length - 1} onClick={() => moveTool(i, 1)}>↓</button>{" "}
+                      <button className="btn" style={smallBtn} disabled={busy} onClick={() => run(async () => supabase.from("resume_tools").update({ visible: !t.visible }).eq("id", t.id))}>{t.visible ? "Hide" : "Show"}</button>{" "}
+                      <button className="btn btn-outline" style={smallBtn} disabled={busy} onClick={() => removeTool(t)}>Delete</button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ResumeAdmin() {
   const [tab, setTab] = useState<Tab>("profile");
   const current = TABS.find((t) => t.id === tab)!;
@@ -912,6 +1252,7 @@ function ResumeAdmin() {
         {tab === "projects" && <ProjectsPanel />}
         {current.sections && <EntriesPanel key={tab} sections={current.sections} />}
         {tab === "skills" && <SkillsPanel />}
+        {tab === "tools" && <ToolsPanel />}
       </div>
     </>
   );
