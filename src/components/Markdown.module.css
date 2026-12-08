@@ -1,0 +1,113 @@
+.body {
+  font-size: 18px;
+  line-height: 1.75;
+  color: var(--mut);
+  overflow-wrap: anywhere;
+}
+.body > * + * {
+  margin-top: 1.1em;
+}
+.body h2,
+.body h3,
+.body h4 {
+  color: var(--ink);
+  font-family: var(--font-body), sans-serif;
+  font-weight: 600;
+  line-height: 1.3;
+  margin-top: 1.8em;
+}
+.body h2 {
+  font-size: 28px;
+}
+.body h3 {
+  font-size: 22px;
+}
+.body h4 {
+  font-size: 18px;
+}
+.body strong {
+  color: var(--ink);
+}
+.body a {
+  color: var(--cyT);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.body ul,
+.body ol {
+  padding-left: 1.4em;
+}
+.body li + li {
+  margin-top: 0.4em;
+}
+.body blockquote {
+  border-left: 3px solid var(--cy);
+  padding: 4px 0 4px 18px;
+  font-style: italic;
+}
+.body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+}
+.body code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.88em;
+  background: var(--chip);
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+.body pre {
+  background: #0b0e22;
+  color: #d9fced;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 18px;
+  overflow-x: auto;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.body pre code {
+  background: none;
+  padding: 0;
+  color: inherit;
+}
+.body hr {
+  border: 0;
+  border-top: 1px solid var(--gline);
+}
+.body table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+  display: block;
+  overflow-x: auto;
+}
+.body th,
+.body td {
+  border: 1px solid var(--gline);
+  padding: 8px 12px;
+  text-align: left;
+}
+.body mark {
+  border-radius: 3px;
+  padding: 0 2px;
+  color: inherit;
+}
+.body u {
+  text-underline-offset: 3px;
+}
+.body th {
+  background: var(--chip);
+  color: var(--ink);
+  font-weight: 600;
+}
+.body td p,
+.body th p {
+  margin: 0;
+}
+.body figure {
+  margin: 0;
+}
