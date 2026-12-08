@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { Chakra_Petch, Gloock, Inter } from "next/font/google";
+import { Suspense } from "react";
 import { SiteFooter } from "@/components/SiteFooter";
+import { HeaderView } from "@/components/nav/HeaderView";
+import { SiteHeader } from "@/components/nav/SiteHeader";
 import "./globals.css";
 
 const chakra = Chakra_Petch({ subsets: ["latin"], weight: ["500", "600", "700"], variable: "--font-display" });
@@ -23,6 +26,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body>
         <div className="aurora" aria-hidden="true" />
+        <Suspense fallback={<HeaderView pathname={null} />}>
+          <SiteHeader />
+        </Suspense>
         {children}
         <SiteFooter />
       </body>
