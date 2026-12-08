@@ -23,7 +23,7 @@ export function LinkedInCard({ post, compact = false, featured = false }: { post
       target="_blank"
       rel="noopener noreferrer"
       className={`glass ${featured ? "brackets" : ""} ${styles.card} ${compact ? styles.compact : ""}`}
-      aria-label={`LinkedIn post from ${date} (opens LinkedIn)`}
+      aria-label={`${post.title ? `${post.title}: ` : ""}LinkedIn post from ${date} (opens LinkedIn)`}
     >
       <div className={styles.top}>
         <span className={styles.source}>
@@ -40,6 +40,7 @@ export function LinkedInCard({ post, compact = false, featured = false }: { post
         // eslint-disable-next-line @next/next/no-img-element -- images come from the Supabase media bucket
         <img className={styles.image} src={post.image} alt="" loading="lazy" />
       )}
+      {post.title && <h3 className={styles.title}>{post.title}</h3>}
       {post.excerpt && <p className={styles.excerpt}>{post.excerpt}</p>}
       <span className={styles.more}>Read on LinkedIn ↗</span>
     </a>

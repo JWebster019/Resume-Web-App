@@ -41,6 +41,17 @@
   border: 1px solid var(--line);
   background: var(--chip);
 }
+.title {
+  font-family: var(--font-display), sans-serif;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.25;
+  color: var(--ink);
+}
+.compact .title {
+  font-size: 18px;
+}
 .excerpt {
   font-size: 15px;
   line-height: 1.65;

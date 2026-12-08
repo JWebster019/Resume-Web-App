@@ -6,6 +6,7 @@ export { formatPostDate, isLinkedInUrl } from "./linkedin-shared";
 export type LinkedInPost = {
   id: string;
   url: string;
+  title: string | null;
   excerpt: string | null;
   image: string | null;
   published_at: string | null;
@@ -31,7 +32,7 @@ export async function getLatestLinkedInPosts(limit: number): Promise<LinkedInPos
 
   const { data, error } = await supabase
     .from("linkedin_posts")
-    .select("id, url, excerpt, image, published_at, created_at")
+    .select("id, url, title, excerpt, image, published_at, created_at")
     .eq("visible", true)
     .order("published_at", { ascending: false, nullsFirst: false })
     .order("created_at", { ascending: false })

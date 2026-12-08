@@ -10,6 +10,7 @@ import { AdminGate } from "../AdminGate";
 type Row = {
   id: string;
   url: string;
+  title: string | null;
   excerpt: string | null;
   image: string | null;
   published_at: string | null;
@@ -37,6 +38,7 @@ function LinkedInAdmin() {
   const [rows, setRows] = useState<Row[]>([]);
   const [loadError, setLoadError] = useState("");
   const [url, setUrl] = useState("");
+  const [title, setTitle] = useState("");
   const [excerpt, setExcerpt] = useState("");
   const [date, setDate] = useState("");
   const [maxDate, setMaxDate] = useState<string | undefined>(undefined);
@@ -53,7 +55,7 @@ function LinkedInAdmin() {
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from("linkedin_posts")
-      .select("id, url, excerpt, image, published_at, created_at, visible")
+      .select("id, url, title, excerpt, image, published_at, created_at, visible")
       .order("published_at", { ascending: false, nullsFirst: false })
       .order("created_at", { ascending: false });
     if (error) setLoadError(error.message);
@@ -88,6 +90,7 @@ function LinkedInAdmin() {
     setEditing(null);
     setRemoveImage(false);
     setUrl("");
+    setTitle("");
     setExcerpt("");
     setDate(today());
     setFile(null);
@@ -100,6 +103,7 @@ function LinkedInAdmin() {
     setEditing(row);
     setRemoveImage(false);
     setUrl(row.url);
+    setTitle(row.title ?? "");
     setExcerpt(row.excerpt ?? "");
     setDate((row.published_at ?? row.created_at).slice(0, 10));
     setFile(null);
@@ -133,6 +137,7 @@ function LinkedInAdmin() {
       }
       const fields = {
         url: cleanUrl,
+        title: title.trim() || null,
         excerpt: excerpt.trim() || null,
         image,
         published_at: date ? new Date(`${date}T12:00:00Z`).toISOString() : null,
@@ -191,6 +196,10 @@ function LinkedInAdmin() {
           {editing ? "Edit LinkedIn post" : "Add LinkedIn post"}
           <span className="us">_</span>
         </h2>
+        <label className="field">
+          <span className="label">Title</span>
+          <input type="text" required maxLength={200} placeholder="A short headline for the card" value={title} onChange={(e) => setTitle(e.target.value)} />
+        </label>
         <label className="field">
           <span className="label">Post link</span>
           <input type="url" required placeholder="https://www.linkedin.com/posts/…" value={url} onChange={(e) => setUrl(e.target.value)} />
@@ -258,6 +267,7 @@ function LinkedInAdmin() {
                   {row.url}
                 </a>
               </div>
+              {row.title && <p style={{ fontFamily: "var(--font-display), sans-serif", fontWeight: 700, fontSize: 18, letterSpacing: "0.04em" }}>{row.title}</p>}
               {row.excerpt && (
                 <p className="muted" style={{ fontSize: 14, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
                   {row.excerpt}
