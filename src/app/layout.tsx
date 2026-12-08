@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Chakra_Petch, Gloock, Inter } from "next/font/google";
+import { SiteFooter } from "@/components/SiteFooter";
 import "./globals.css";
 
 const chakra = Chakra_Petch({ subsets: ["latin"], weight: ["500", "600", "700"], variable: "--font-display" });
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body>
         <div className="aurora" aria-hidden="true" />
         {children}
+        <SiteFooter />
       </body>
     </html>
   );
