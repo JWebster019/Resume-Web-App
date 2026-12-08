@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { formatPostDay, readingMinutes, type Post } from "@/lib/posts-shared";
+import { formatPostDay, postText, readingMinutes, type Post } from "@/lib/posts-shared";
 import styles from "./LinkedInCard.module.css";
 
 // Card for one blog post in lists (blog index, home page "Latest_").
@@ -9,7 +9,7 @@ export function PostCard({ post, compact = false, featured = false }: { post: Po
       <div className={styles.top}>
         <span className="chip">Blog</span>
         <time className={styles.date} dateTime={post.published_at ?? undefined}>
-          {formatPostDay(post.published_at)} · {readingMinutes(post.body_md)} min
+          {formatPostDay(post.published_at)} · {readingMinutes(postText(post))} min
         </time>
       </div>
       {post.cover_image && !compact && (

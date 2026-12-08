@@ -8,6 +8,7 @@ export type Post = {
   title: string;
   excerpt: string | null;
   body_md: string;
+  body_html: string | null;
   tags: string[];
   cover_image: string | null;
   related_project_id: string | null;
@@ -81,10 +82,19 @@ export function fileKind(name: string): string {
   return ext && ext !== name ? ext.toUpperCase() : "FILE";
 }
 
+// Plain text of a post body, for word counts (not for display).
+export function postText(post: Pick<Post, "body_html" | "body_md">): string {
+  if (post.body_html) return post.body_html.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ");
+  return post.body_md.replace(/```[\s\S]*?```/g, " ");
+}
+
+export function wordCount(text: string): number {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
 // Rough reading time at 225 words a minute.
-export function readingMinutes(markdown: string): number {
-  const words = markdown.replace(/```[\s\S]*?```/g, " ").split(/\s+/).filter(Boolean).length;
-  return Math.max(1, Math.round(words / 225));
+export function readingMinutes(text: string): number {
+  return Math.max(1, Math.round(wordCount(text) / 225));
 }
 
 // Matches the "Public reads live posts" policy in Supabase.

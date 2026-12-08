@@ -6,7 +6,7 @@ export const POSTS_TAG = "blog-posts";
 
 export type PostWithFiles = Post & { attachments: (PostAttachment & { url: string })[] };
 
-const LIST_COLUMNS = "id, slug, title, excerpt, body_md, tags, cover_image, related_project_id, status, published_at, created_at, updated_at";
+const LIST_COLUMNS = "id, slug, title, excerpt, body_md, body_html, tags, cover_image, related_project_id, status, published_at, created_at, updated_at";
 
 // Live blog posts, newest first. Row-level security already hides drafts and
 // scheduled posts whose time hasn't come. Cached for minutes so scheduled posts

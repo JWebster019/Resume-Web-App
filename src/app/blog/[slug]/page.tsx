@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { Markdown } from "@/components/Markdown";
+import { PostBody } from "@/components/PostBody";
 import { getPostBySlug } from "@/lib/posts";
-import { fileKind, formatBytes, formatPostDay, isLive, readingMinutes } from "@/lib/posts-shared";
+import { fileKind, formatBytes, formatPostDay, isLive, postText, readingMinutes } from "@/lib/posts-shared";
 
 export async function generateMetadata({ params }: PageProps<"/blog/[slug]">): Promise<Metadata> {
   const { slug } = await params;
@@ -24,7 +24,7 @@ async function Article({ slug }: { slug: string }) {
   return (
     <article>
       <p className="label">
-        <Link href="/blog">Blog</Link> {"//"} {formatPostDay(post.published_at)} · {readingMinutes(post.body_md)} min read
+        <Link href="/blog">Blog</Link> {"//"} {formatPostDay(post.published_at)} · {readingMinutes(postText(post))} min read
       </p>
       <h1 style={{ fontSize: "clamp(34px, 5vw, 52px)", lineHeight: 1.15, fontWeight: 700, marginTop: 14, color: "var(--ink)" }}>{post.title}</h1>
       {post.excerpt && (
@@ -43,7 +43,7 @@ async function Article({ slug }: { slug: string }) {
       )}
 
       <div style={{ marginTop: 32, padding: "clamp(22px, 4vw, 44px)", borderRadius: 20, background: "var(--paper)", border: "1px solid var(--gline)" }}>
-        <Markdown>{post.body_md}</Markdown>
+        <PostBody html={post.body_html} markdown={post.body_md} />
       </div>
 
       {post.attachments.length > 0 && (

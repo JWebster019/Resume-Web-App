@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { refreshBlogPosts } from "@/app/actions";
-import { Markdown } from "@/components/Markdown";
+import { RichTextEditor, type UploadedFile, type UploadedImage } from "@/components/RichTextEditor";
 import {
   ATTACHMENT_ACCEPT,
   ATTACHMENT_TYPES,
@@ -15,12 +15,14 @@ import {
   formatBytes,
   formatPostDay,
   isValidSlug,
+  postText,
   readingMinutes,
   slugify,
   statusLabel,
   type Post,
   type PostAttachment,
   type PostStatus,
+  wordCount,
 } from "@/lib/posts-shared";
 import { getBrowserSupabase } from "@/lib/supabase-browser";
 import { AdminGate } from "../../AdminGate";
@@ -48,20 +50,20 @@ function extOf(file: File) {
   return file.name.includes(".") ? file.name.split(".").pop()!.toLowerCase().replace(/[^a-z0-9]/g, "") : "bin";
 }
 
+function escapeHtml(text: string) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// Rich text body for the editor. Older Markdown bodies come in as plain paragraphs.
+function initialHtml(p: Post): string {
+  if (p.body_html) return p.body_html;
+  if (!p.body_md.trim()) return "";
+  return p.body_md.split(/\n{2,}/).map((para) => `<p>${escapeHtml(para).replace(/\n/g, "<br>")}</p>`).join("");
+}
+
 function altFromName(name: string) {
   return name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim() || "Image";
 }
-
-const TOOLS: { label: string; title: string; before: string; after: string; block?: boolean; placeholder: string }[] = [
-  { label: "H2", title: "Heading", before: "## ", after: "", block: true, placeholder: "Heading" },
-  { label: "H3", title: "Subheading", before: "### ", after: "", block: true, placeholder: "Subheading" },
-  { label: "B", title: "Bold", before: "**", after: "**", placeholder: "bold text" },
-  { label: "I", title: "Italic", before: "_", after: "_", placeholder: "italic text" },
-  { label: "Link", title: "Link", before: "[", after: "](https://)", placeholder: "link text" },
-  { label: "Quote", title: "Quote", before: "> ", after: "", block: true, placeholder: "Quote" },
-  { label: "List", title: "Bulleted list", before: "- ", after: "", block: true, placeholder: "List item" },
-  { label: "Code", title: "Code block", before: "```\n", after: "\n```", block: true, placeholder: "code" },
-];
 
 // A real button that opens a hidden file input, so it works from the keyboard too.
 function FileButton({ children, accept, multiple, disabled, onFiles, style }: { children: React.ReactNode; accept: string; multiple?: boolean; disabled?: boolean; onFiles: (files: FileList | null) => void; style?: React.CSSProperties }) {
@@ -91,7 +93,6 @@ function FileButton({ children, accept, multiple, disabled, onFiles, style }: { 
 function PostEditor({ id }: { id: string }) {
   const supabase = getBrowserSupabase();
   const router = useRouter();
-  const bodyRef = useRef<HTMLTextAreaElement>(null);
 
   const [post, setPost] = useState<Post | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -109,7 +110,6 @@ function PostEditor({ id }: { id: string }) {
   const [scheduleAt, setScheduleAt] = useState("");
   const [dirty, setDirty] = useState(false);
 
-  const [mode, setMode] = useState<"write" | "preview">("write");
   const [busy, setBusy] = useState<string>("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -121,7 +121,7 @@ function PostEditor({ id }: { id: string }) {
     setSlugTouched(!p.slug.startsWith("untitled-"));
     setExcerpt(p.excerpt ?? "");
     setTagsText(p.tags.join(", "));
-    setBody(p.body_md);
+    setBody(initialHtml(p));
     setCover(p.cover_image);
     setRelatedId(p.related_project_id ?? "");
     setScheduleAt(toLocalInput(p.status === "scheduled" ? p.published_at : null));
@@ -175,26 +175,6 @@ function PostEditor({ id }: { id: string }) {
     return supabase.storage.from(MEDIA_BUCKET).getPublicUrl(path).data.publicUrl;
   }
 
-  // Puts text at the cursor in the body (or wraps the selection).
-  function insertAtCursor(before: string, after = "", placeholder = "", block = false) {
-    const el = bodyRef.current;
-    // Read the live textarea value, so text typed during an upload isn't lost.
-    const current = el?.value ?? body;
-    const start = el?.selectionStart ?? current.length;
-    const end = el?.selectionEnd ?? current.length;
-    const selected = current.slice(start, end) || placeholder;
-    const needsBreak = block && start > 0 && current[start - 1] !== "\n";
-    const insert = `${needsBreak ? "\n" : ""}${before}${selected}${after}`;
-    const next = current.slice(0, start) + insert + current.slice(end);
-    edit(setBody)(next);
-    requestAnimationFrame(() => {
-      if (!el) return;
-      el.focus();
-      const selStart = start + (needsBreak ? 1 : 0) + before.length;
-      el.setSelectionRange(selStart, selStart + selected.length);
-    });
-  }
-
   async function upload(file: File, folder: string, allowed: string[]) {
     if (file.size > MAX_UPLOAD_BYTES) throw new Error(`${file.name} is larger than 25 MB.`);
     if (file.type && !allowed.includes(file.type)) throw new Error(`${file.name}: that file type isn't allowed.`);
@@ -204,22 +184,19 @@ function PostEditor({ id }: { id: string }) {
     return path;
   }
 
-  async function addImages(files: FileList | null) {
-    if (!files?.length) return;
+  // Called by the editor's image button, paste and drag-and-drop.
+  async function uploadImages(files: File[]): Promise<UploadedImage[]> {
     setError("");
-    setBusy("Uploading images…");
-    const lines: string[] = [];
+    const done: UploadedImage[] = [];
     try {
-      for (const file of Array.from(files)) {
+      for (const file of files) {
         const path = await upload(file, "images", IMAGE_TYPES);
-        lines.push(`![${altFromName(file.name)}](${publicUrl(path)})`);
+        done.push({ url: publicUrl(path), alt: altFromName(file.name) });
       }
     } catch (err) {
       setError((err as Error).message);
-    } finally {
-      if (lines.length) insertAtCursor(`\n${lines.join("\n\n")}\n`, "", "", true);
-      setBusy("");
     }
+    return done;
   }
 
   async function setCoverImage(files: FileList | null) {
@@ -237,13 +214,15 @@ function PostEditor({ id }: { id: string }) {
     }
   }
 
-  async function addAttachments(files: FileList | null) {
-    if (!files?.length) return;
+  // Uploads files as post attachments (listed as downloads under the post).
+  async function addAttachments(files: File[]): Promise<UploadedFile[]> {
+    const done: UploadedFile[] = [];
+    if (!files.length) return done;
     setError("");
     setBusy("Uploading files…");
     try {
       let order = attachments.length;
-      for (const file of Array.from(files)) {
+      for (const file of files) {
         const path = await upload(file, "files", ATTACHMENT_TYPES);
         const { error } = await supabase.from("post_attachments").insert({
           post_id: id,
@@ -257,6 +236,7 @@ function PostEditor({ id }: { id: string }) {
           await supabase.storage.from(MEDIA_BUCKET).remove([path]);
           throw new Error(friendlyError(error.message));
         }
+        done.push({ url: publicUrl(path), name: file.name });
       }
       setNotice("Files attached. They show under the post when it's published.");
     } catch (err) {
@@ -266,6 +246,7 @@ function PostEditor({ id }: { id: string }) {
       await refreshBlogPosts();
       setBusy("");
     }
+    return done;
   }
 
   async function removeAttachment(a: PostAttachment) {
@@ -289,7 +270,7 @@ function PostEditor({ id }: { id: string }) {
     const cleanSlug = slug.trim();
     if (!cleanTitle) return setError("Add a title.");
     if (!isValidSlug(cleanSlug)) return setError("The URL slug can only use lowercase letters, numbers and dashes.");
-    if ((action === "publish" || action === "schedule") && !body.trim()) return setError("Write something in the post before publishing it.");
+    if ((action === "publish" || action === "schedule") && !body.replace(/<p><\/p>/g, "").trim()) return setError("Write something in the post before publishing it.");
 
     let status: PostStatus = post.status;
     let publishedAt = post.published_at;
@@ -314,7 +295,8 @@ function PostEditor({ id }: { id: string }) {
           slug: cleanSlug,
           excerpt: excerpt.trim() || null,
           tags: tagsText.split(",").map((t) => t.trim()).filter(Boolean),
-          body_md: body,
+          body_html: body || null,
+          body_md: "",
           cover_image: cover,
           related_project_id: relatedId || null,
           status,
@@ -405,57 +387,27 @@ function PostEditor({ id }: { id: string }) {
             <input type="text" required maxLength={200} value={title} onChange={(e) => onTitle(e.target.value)} style={{ fontSize: 24, fontWeight: 600 }} />
           </label>
 
-          <div className="glass" style={{ padding: 16, display: "grid", gap: 12 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-              <div role="toolbar" aria-label="Formatting" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                {TOOLS.map((t) => (
-                  <button key={t.label} type="button" className="btn" title={t.title} aria-label={t.title} disabled={mode === "preview"} style={{ padding: "8px 12px", letterSpacing: "0.06em" }} onClick={() => insertAtCursor(t.before, t.after, t.placeholder, t.block)}>
-                    {t.label}
-                  </button>
-                ))}
-                <FileButton multiple accept={IMAGE_TYPES.join(",")} disabled={!!busy || mode === "preview"} onFiles={addImages} style={{ padding: "8px 12px", letterSpacing: "0.06em" }}>
-                  + Images
-                </FileButton>
-              </div>
-              <div role="group" aria-label="Editor mode" style={{ display: "flex", gap: 6 }}>
-                <button type="button" className={mode === "write" ? "btn btn-outline" : "btn"} aria-pressed={mode === "write"} onClick={() => setMode("write")}>Write</button>
-                <button type="button" className={mode === "preview" ? "btn btn-outline" : "btn"} aria-pressed={mode === "preview"} onClick={() => setMode("preview")}>Preview</button>
-              </div>
-            </div>
-            {mode === "write" ? (
-              <label className="field">
-                <span className="label" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Post body</span>
-                <textarea
-                  ref={bodyRef}
-                  value={body}
-                  onChange={(e) => edit(setBody)(e.target.value)}
-                  placeholder={"Write your post in Markdown.\n\n## A heading\n\nA paragraph with **bold** and a [link](https://example.com).\n\nUse + Images to upload pictures into the post."}
-                  style={{ minHeight: 520, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 15, lineHeight: 1.7 }}
-                />
-              </label>
-            ) : (
-              <div style={{ padding: "8px 6px", minHeight: 520 }}>
-                {cover && (
-                  // eslint-disable-next-line @next/next/no-img-element -- preview of the uploaded cover
-                  <img src={cover} alt="" style={{ width: "100%", aspectRatio: "16 / 9", objectFit: "cover", borderRadius: 14, marginBottom: 24 }} />
-                )}
-                <h2 style={{ fontSize: 40, lineHeight: 1.15, color: "var(--ink)", marginBottom: 20 }}>{title || "Untitled post"}</h2>
-                {body.trim() ? <Markdown>{body}</Markdown> : <p className="muted">Nothing written yet.</p>}
-              </div>
-            )}
-            <span className="hint">
-              {body.trim().split(/\s+/).filter(Boolean).length} words · about {readingMinutes(body)} min read · Ctrl/⌘ + S saves
-            </span>
-          </div>
+          <RichTextEditor
+            value={body}
+            onChange={edit(setBody)}
+            onUploadImages={uploadImages}
+            onUploadFiles={addAttachments}
+            imageAccept={IMAGE_TYPES.join(",")}
+            fileAccept={ATTACHMENT_ACCEPT}
+            disabled={busy === "Saving…" || busy === "Deleting…"}
+          />
+          <span className="hint">
+            {wordCount(postText({ body_html: body, body_md: "" }))} words · about {readingMinutes(postText({ body_html: body, body_md: "" }))} min read · Ctrl/⌘ + S saves
+          </span>
 
           <section className="glass" style={{ padding: 20, display: "grid", gap: 14 }} aria-labelledby="files-h">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               <h2 id="files-h" className="section-heading" style={{ fontSize: 18 }}>Attachments<span className="us">_</span></h2>
-              <FileButton multiple accept={ATTACHMENT_ACCEPT} disabled={!!busy} onFiles={addAttachments}>
+              <FileButton multiple accept={ATTACHMENT_ACCEPT} disabled={!!busy} onFiles={(files) => void addAttachments(Array.from(files ?? []))}>
                 + Add files
               </FileButton>
             </div>
-            <p className="hint">PDFs, slides, documents, spreadsheets, zips or images, up to 25 MB each. They&apos;re listed as downloads at the end of the post.</p>
+            <p className="hint">PDFs, slides, documents, spreadsheets, zips or images, up to 25 MB each. They&apos;re listed as downloads at the end of the post. The file button in the editor also adds a link where your cursor is.</p>
             {attachments.length > 0 && (
               <ul style={{ listStyle: "none", display: "grid", gap: 8 }}>
                 {attachments.map((a) => (
@@ -463,7 +415,6 @@ function PostEditor({ id }: { id: string }) {
                     <span className="chip">{fileKind(a.name)}</span>
                     <a href={publicUrl(a.path)} target="_blank" rel="noopener noreferrer" style={{ flex: "1 1 200px", minWidth: 0, overflowWrap: "anywhere", color: "var(--ink)" }}>{a.name}</a>
                     <span className="hint">{formatBytes(a.size_bytes)}</span>
-                    <button type="button" className="btn" style={{ padding: "8px 12px" }} disabled={mode === "preview"} onClick={() => insertAtCursor(`[${a.name}](${publicUrl(a.path)})`)}>Link in post</button>
                     <button type="button" className="btn btn-outline" style={{ padding: "8px 12px" }} onClick={() => removeAttachment(a)}>Remove</button>
                   </li>
                 ))}
