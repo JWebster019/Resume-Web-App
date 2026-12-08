@@ -1,10 +1,11 @@
 "use server";
 
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import { LINKEDIN_TAG } from "@/lib/linkedin";
 
 // Called by the admin page after it adds, hides or deletes a LinkedIn post.
-// It only marks the cached list stale, so it is safe to expose.
+// updateTag expires the cached list right away, so the next visit to /blog or
+// the home page loads fresh data instead of one stale copy.
 export async function refreshLinkedInPosts() {
-  revalidateTag(LINKEDIN_TAG, "max");
+  updateTag(LINKEDIN_TAG);
 }
