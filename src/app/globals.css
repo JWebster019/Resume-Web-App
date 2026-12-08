@@ -15,6 +15,7 @@
   --sand: #e3c4a8;
   --hg: linear-gradient(90deg, #d9fced, #09bbc8, #405ffa);
   --field: rgba(5, 6, 15, 0.55);
+  --paper: rgba(9, 11, 26, 0.88);
   --danger: #ff8a9a;
   --aurora-opacity: 1;
   color-scheme: dark;
@@ -35,6 +36,7 @@
   --sand: #8a5a30;
   --hg: linear-gradient(90deg, #05727c, #405ffa, #3b3664);
   --field: rgba(255, 255, 255, 0.8);
+  --paper: rgba(255, 255, 255, 0.92);
   --danger: #b3261e;
   --aurora-opacity: 0.45;
   color-scheme: light;

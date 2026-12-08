@@ -1,21 +1,27 @@
 import Link from "next/link";
 import { LinkedInCard, linkedInStyles } from "@/components/LinkedInCard";
+import { PostCard } from "@/components/PostCard";
 import { getLatestLinkedInPosts } from "@/lib/linkedin";
+import { getPublishedPosts } from "@/lib/posts";
 
 // "Latest_" row: newest blog post and newest LinkedIn post, side by side.
 async function Latest() {
-  const [post] = await getLatestLinkedInPosts(1);
+  const [[post], [blogPost]] = await Promise.all([getLatestLinkedInPosts(1), getPublishedPosts(1)]);
   return (
     <section aria-labelledby="latest" style={{ marginTop: 56 }}>
       <h2 id="latest" className="section-heading">
         Latest<span className="us">_</span>
       </h2>
       <div className={linkedInStyles.grid}>
-        <Link href="/blog" className={`glass ${linkedInStyles.card}`}>
-          <span className="chip" style={{ alignSelf: "flex-start" }}>Blog</span>
-          <p className={linkedInStyles.excerpt}>The first blog post is on its way.</p>
-          <span className={linkedInStyles.more}>Visit the blog →</span>
-        </Link>
+        {blogPost ? (
+          <PostCard post={blogPost} compact />
+        ) : (
+          <Link href="/blog" className={`glass ${linkedInStyles.card}`}>
+            <span className="chip" style={{ alignSelf: "flex-start" }}>Blog</span>
+            <p className={linkedInStyles.excerpt}>The first blog post is on its way.</p>
+            <span className={linkedInStyles.more}>Visit the blog →</span>
+          </Link>
+        )}
         {post ? (
           <LinkedInCard post={post} compact />
         ) : (
