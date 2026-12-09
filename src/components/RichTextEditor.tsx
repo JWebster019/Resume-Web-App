@@ -8,7 +8,7 @@ import Highlight from "@tiptap/extension-highlight";
 import Image from "@tiptap/extension-image";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import { Placeholder } from "@tiptap/extensions";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import bodyStyles from "./Markdown.module.css";
 import styles from "./RichTextEditor.module.css";
 
@@ -18,11 +18,15 @@ export type UploadedFile = { url: string; name: string };
 type Props = {
   value: string;
   onChange: (html: string) => void;
-  onUploadImages: (files: File[]) => Promise<UploadedImage[]>;
-  onUploadFiles: (files: File[]) => Promise<UploadedFile[]>;
-  imageAccept: string;
-  fileAccept: string;
+  // Leave out to hide the image / file buttons (e.g. short resume descriptions).
+  onUploadImages?: (files: File[]) => Promise<UploadedImage[]>;
+  onUploadFiles?: (files: File[]) => Promise<UploadedFile[]>;
+  imageAccept?: string;
+  fileAccept?: string;
   disabled?: boolean;
+  minHeight?: number;
+  placeholder?: string;
+  label?: string;
 };
 
 // Site palette first, then a few neutrals, so colored text fits the design.
@@ -154,7 +158,8 @@ function normalizeUrl(raw: string): string {
   return `https://${v}`;
 }
 
-export function RichTextEditor({ value, onChange, onUploadImages, onUploadFiles, imageAccept, fileAccept, disabled }: Props) {
+export function RichTextEditor({ value, onChange, onUploadImages, onUploadFiles, imageAccept = "image/*", fileAccept = "", disabled, minHeight = 520, placeholder = "Start writing your post…", label = "Post body" }: Props) {
+  const uid = useId();
   const [open, setOpen] = useState("");
   const [source, setSource] = useState<string | null>(null); // non-null while showing HTML source
   const [fullscreen, setFullscreen] = useState(false);
@@ -184,23 +189,23 @@ export function RichTextEditor({ value, onChange, onUploadImages, onUploadFiles,
       TableRow,
       TableHeader,
       TableCell,
-      Placeholder.configure({ placeholder: "Start writing your post…" }),
+      Placeholder.configure({ placeholder }),
     ],
     content: value,
     editable: !disabled,
     editorProps: {
-      attributes: { class: `${bodyStyles.body} ${styles.content}`, "aria-label": "Post body" },
+      attributes: { class: `${bodyStyles.body} ${styles.content}`, "aria-label": label, style: `min-height: ${minHeight}px` },
       // Paste or drop image files straight into the post.
       handlePaste: (view, event) => {
         const files = Array.from(event.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/"));
-        if (!files.length) return false;
+        if (!files.length || !onUploadImages) return false;
         void insertImagesRef.current(files);
         return true;
       },
       handleDrop: (view, event, _slice, moved) => {
         if (moved) return false;
         const files = Array.from(event.dataTransfer?.files ?? []).filter((f) => f.type.startsWith("image/"));
-        if (!files.length) return false;
+        if (!files.length || !onUploadImages) return false;
         event.preventDefault();
         void insertImagesRef.current(files);
         return true;
@@ -234,7 +239,7 @@ export function RichTextEditor({ value, onChange, onUploadImages, onUploadFiles,
   }, []);
 
   async function insertImages(files: File[]) {
-    if (!files.length) return;
+    if (!files.length || !onUploadImages) return;
     setUploading("Uploading images…");
     try {
       const done = await onUploadImages(files);
@@ -255,7 +260,7 @@ export function RichTextEditor({ value, onChange, onUploadImages, onUploadFiles,
   });
 
   async function insertFiles(files: File[]) {
-    if (!files.length || !editor) return;
+    if (!files.length || !editor || !onUploadFiles) return;
     setUploading("Uploading files…");
     try {
       const done = await onUploadFiles(files);
@@ -296,7 +301,7 @@ export function RichTextEditor({ value, onChange, onUploadImages, onUploadFiles,
     setOpen("");
   }
 
-  if (!editor) return <div className={styles.shell} style={{ minHeight: 560 }} />;
+  if (!editor) return <div className={styles.shell} style={{ minHeight: minHeight + 48 }} />;
 
   const e = editor;
   const inSource = source !== null;
@@ -314,8 +319,8 @@ export function RichTextEditor({ value, onChange, onUploadImages, onUploadFiles,
         </div>
 
         <div className={styles.group}>
-          <label className={styles.visuallyHidden} htmlFor="block-type">Text style</label>
-          <select id="block-type" className={styles.select} value={currentBlock(e)} disabled={off} onChange={(ev) => setBlock(e, ev.target.value)}>
+          <label className={styles.visuallyHidden} htmlFor={`${uid}-block`}>Text style</label>
+          <select id={`${uid}-block`} className={styles.select} value={currentBlock(e)} disabled={off} onChange={(ev) => setBlock(e, ev.target.value)}>
             {BLOCKS.map((b) => (
               <option key={b.value} value={b.value}>{b.label}</option>
             ))}
@@ -375,8 +380,8 @@ export function RichTextEditor({ value, onChange, onUploadImages, onUploadFiles,
             <Btn label="Link" icon="link" active={e.isActive("link") || open === "link"} disabled={off} onClick={openLink} />
             {open === "link" && (
               <form className={styles.menu} onSubmit={(ev) => { ev.preventDefault(); applyLink(); }}>
-                <label className={styles.menuLabel} htmlFor="link-url">Link address</label>
-                <input id="link-url" className={styles.menuInput} autoFocus value={linkUrl} placeholder="https://…" onChange={(ev) => setLinkUrl(ev.target.value)} />
+                <label className={styles.menuLabel} htmlFor={`${uid}-link`}>Link address</label>
+                <input id={`${uid}-link`} className={styles.menuInput} autoFocus value={linkUrl} placeholder="https://…" onChange={(ev) => setLinkUrl(ev.target.value)} />
                 <div style={{ display: "flex", gap: 6 }}>
                   <button type="submit" className={styles.menuItem}>Apply</button>
                   {e.isActive("link") && (
@@ -386,7 +391,7 @@ export function RichTextEditor({ value, onChange, onUploadImages, onUploadFiles,
               </form>
             )}
           </div>
-          <Btn label="Attach a file (PDF, doc, slides…)" icon="file" disabled={off || !!uploading} onClick={() => fileInput.current?.click()} />
+          {onUploadFiles && <Btn label="Attach a file (PDF, doc, slides…)" icon="file" disabled={off || !!uploading} onClick={() => fileInput.current?.click()} />}
           <Menu label="Table" icon="table" id="table" open={open} setOpen={setOpen} disabled={off}>
             {!inTable ? (
               <>
@@ -404,7 +409,7 @@ export function RichTextEditor({ value, onChange, onUploadImages, onUploadFiles,
               </>
             )}
           </Menu>
-          <Btn label="Insert images" icon="image" disabled={off || !!uploading} onClick={() => imageInput.current?.click()} />
+          {onUploadImages && <Btn label="Insert images" icon="image" disabled={off || !!uploading} onClick={() => imageInput.current?.click()} />}
           <Menu label="More insert options" icon="more" id="insert-more" open={open} setOpen={setOpen} disabled={off}>
             <MenuItem onClick={() => { e.chain().focus().setHorizontalRule().run(); setOpen(""); }}>Divider line</MenuItem>
             <MenuItem onClick={() => { e.chain().focus().toggleCodeBlock().run(); setOpen(""); }}>Code block</MenuItem>
@@ -440,7 +445,7 @@ export function RichTextEditor({ value, onChange, onUploadImages, onUploadFiles,
       </div>
 
       {inSource ? (
-        <textarea className={styles.source} value={source} onChange={(ev) => setSource(ev.target.value)} aria-label="HTML source" spellCheck={false} />
+        <textarea className={styles.source} style={{ minHeight }} value={source} onChange={(ev) => setSource(ev.target.value)} aria-label="HTML source" spellCheck={false} />
       ) : (
         <EditorContent editor={e} className={styles.editorArea} />
       )}
